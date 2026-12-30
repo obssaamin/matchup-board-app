@@ -1,0 +1,21 @@
+{
+  "name": "matchup-board",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "description": "Mobile-first NFL matchup, fantasy projection and live PPR app backed by Neon Postgres and nflverse data",
+  "scripts": {
+    "dev": "node dev-server.mjs",
+    "sync": "python3 sync/sync.py",
+    "schema": "python3 sync/sync.py --schema-only",
+    "test": "node --test tests/*.test.mjs",
+    "check:live": "node scripts/check-live.mjs",
+    "backtest": "python3 sync/backtest.py"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}
