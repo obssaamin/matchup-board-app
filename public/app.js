@@ -234,7 +234,9 @@ function view(m) {
 const pickBy = (arr, pos) => arr.filter((p) => p.pos === pos).sort((a, b) => a.order - b.order);
 function offenseRows(off) {
   const wr = pickBy(off, 'WR'), one = (p) => pickBy(off, p).slice(0, 1);
-  return [one('RB'), one('QB'), [wr[0], wr[2], ...['LT', 'LG', 'C', 'RG', 'RT'].flatMap(one), ...one('TE'), wr[1]].filter(Boolean)];
+  // Drawn from the defense's side of the ball, so the offensive line is mirrored: RT sits across from LDE, LT from RDE.
+  // WR1 stays on the left and WR2 on the right, across from the LCB and RCB they are rated against.
+  return [one('RB'), one('QB'), [wr[0], ...one('TE'), ...['RT', 'RG', 'C', 'LG', 'LT'].flatMap(one), wr[2], wr[1]].filter(Boolean)];
 }
 function defenseRows(def, form) {
   const one = (p) => pickBy(def, p).slice(0, 1), many = (...ps) => ps.flatMap(one);
