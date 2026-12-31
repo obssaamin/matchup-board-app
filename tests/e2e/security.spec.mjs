@@ -34,3 +34,14 @@ test('player sheet', async ({ page }) => {
   await expect(page.getByRole('dialog')).toContainText(PAYLOAD);
   await noXss(page);
 });
+
+test('lineup: the opponent\'s player names render as text', async ({ page }) => {
+  await page.goto('/#lineup');
+  await page.getByRole('textbox', { name: 'Sleeper username' }).fill('testcoach');
+  await page.getByRole('button', { name: 'Find leagues' }).click();
+  await page.getByRole('button', { name: /Test League/ }).click();
+  await page.getByRole('button', { name: /Coach's Corner/ }).click();
+  await page.locator('details.lu-opp summary').click();
+  await expect(page.locator('details.lu-opp')).toContainText(PAYLOAD);
+  await noXss(page);
+});

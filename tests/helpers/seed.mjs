@@ -17,6 +17,16 @@ export const LIVE_GAME = '2026_15_CHI_BUF';
 export const UPCOMING_GAME = '2026_15_NE_MIA';
 export const FINAL_GAME = '2026_14_NE_BUF';
 
+export const SLEEPER_PLAYERS = [
+  ['1001', 'BUF-QB', 'QB', 'BUF', null], ['1002', 'BUF-RB', 'RB', 'BUF', null], ['1003', 'NE-RB', 'RB', 'NE', 'Out'],
+  ['1004', 'CHI-WR1', 'WR', 'CHI', null], ['1005', 'NE-WR2', 'WR', 'NE', null], ['1006', null, 'TE', 'KC', null],
+  ['1007', 'MIA-TE', 'TE', 'MIA', null], ['1008', 'BUF-K', 'K', 'BUF', null], ['MIA', 'DST:MIA', 'DEF', 'MIA', null],
+  ['1009', 'MIA-WR1', 'WR', 'MIA', null], ['1010', 'BUF-TE', 'TE', 'BUF', 'Questionable'], ['1011', 'CHI-WR2', 'WR', 'CHI', null],
+  ['1013', 'CHI-QB', 'QB', 'CHI', null], ['1014', 'CHI-RB', 'RB', 'CHI', null], ['1015', 'MIA-RB', 'RB', 'MIA', null],
+  ['1016', 'BUF-WR1', 'WR', 'BUF', null], ['1017', 'MIA-WR2', 'WR', 'MIA', null], ['1018', 'NE-TE', 'TE', 'NE', null],
+  ['1019', 'NE-WR1', 'WR', 'NE', null], ['1020', 'MIA-K', 'K', 'MIA', null], ['BUF', 'DST:BUF', 'DEF', 'BUF', null],
+];
+
 export function testUrl() {
   return process.env.DATABASE_URL_TEST || null;
 }
@@ -103,6 +113,14 @@ export async function resetAndSeed(url = testUrl()) {
         await proj(gid, `${team}-K`, team, 'K', 8);
         await proj(gid, `DST:${team}`, team, 'DST', 6);
       }
+    }
+
+    // Sleeper ids for the Lineup tab (see tests/helpers/sleeper-mock.mjs). 1006 is a player we have no data for, on a
+    // team with no game this week; NE's RB is Out according to Sleeper only.
+    for (const [sid, gsis, pos, team, injury] of SLEEPER_PLAYERS) {
+      const name = gsis && players.has(gsis) ? players.get(gsis)[1] : sid === '1006' ? 'Travis Kelce' : `${team} D/ST`;
+      await q('insert into sleeper_players (sleeper_id, gsis_id, full_name, position, team, injury_status) values ($1, $2, $3, $4, $5, $6)',
+        [sid, gsis, name, pos, team, injury]);
     }
 
     // week 14 results, and recent games for the stats tab

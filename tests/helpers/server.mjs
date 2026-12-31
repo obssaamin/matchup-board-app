@@ -38,6 +38,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!process.env.DATABASE_URL) process.env.DATABASE_URL = process.env.DATABASE_URL_TEST;
   const { installEspnMock } = await import('./espn-mock.mjs');
   installEspnMock();
+  const { installSleeperMock } = await import('./sleeper-mock.mjs');
+  installSleeperMock();
   if (process.env.SEED === '1') {
     const { resetAndSeed } = await import('./seed.mjs');
     await resetAndSeed(process.env.DATABASE_URL);

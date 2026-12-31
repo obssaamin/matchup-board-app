@@ -123,7 +123,7 @@ async function loadStatus() {
 const TABS = ['matchup', 'proj', 'live', 'stats', 'analysis'];
 function route() {
   const h = decodeURIComponent(location.hash.slice(1) || 'home');
-  state.sheet = null; state.refreshing = false; state.staleNote = null; stopLive(); clearTimeout(scoreTimer);
+  state.sheet = null; state.refreshing = false; state.staleNote = null; stopLive(); clearTimeout(scoreTimer); clearTimeout(lineupTimer);
   if (h.startsWith('game/')) {
     const [id, tab] = h.slice(5).split('/');
     if (state.gid !== id) {
@@ -138,6 +138,8 @@ function route() {
   } else if (h.startsWith('player/')) {
     const [id, week] = h.slice(7).split('/');
     state.view = 'player'; loadPlayer(id, week);
+  } else if (h === 'lineup') {
+    state.view = 'lineup'; loadLineup();
   } else if (h === 'proj') {
     state.view = 'proj';
     if (state.proj.data) { token++; render(true); $screen.scrollTop = state.proj.scroll || 0; } else loadProj();
@@ -774,6 +776,130 @@ function prefsView() {
       <div class="row"><span>Live game stats</span><span>ESPN (unofficial feed)</span></div></div></div>`;
 }
 
+/* ---------- lineup (Sleeper) ---------- */
+// Connect once (username -> league -> team); the choice is kept on this device. The lineup then refreshes every minute
+// while any of the players involved is in a game.
+const LU = { conn: pref('sleeper'), username: (pref('sleeper') || {}).username || '', leagues: null, user: null, teams: null,
+  league: null, busy: false, formError: null, data: null };
+let lineupTimer = null;
+const LINEUP_REFRESH_MS = 60000;
+const luPath = (c) => `/api/lineup?league=${encodeURIComponent(c.league.id)}&roster=${encodeURIComponent(c.rosterId)}`;
+
+async function loadLineup() {
+  clearTimeout(lineupTimer);
+  if (!LU.conn) { token++; state.loading = false; state.error = null; render(true); return; }
+  const ok = await fetchInto(luPath(LU.conn), (d) => { LU.data = d; }, () => { LU.data = null; });
+  if (ok) scheduleLineup();
+}
+function lineupLive(d) {
+  return !!d && [...(d.team ? d.team.starters : []), ...(d.opponent ? d.opponent.starters : [])].some((p) => p.game && p.game.status === 'live');
+}
+function scheduleLineup() {
+  clearTimeout(lineupTimer);
+  if (state.view !== 'lineup' || !LU.conn || !lineupLive(LU.data)) return;
+  lineupTimer = setTimeout(async () => {
+    if (document.hidden) return scheduleLineup();
+    const conn = LU.conn;
+    try {
+      const d = await api(luPath(conn));
+      if (LU.conn !== conn) return;
+      save(luPath(conn), d); LU.data = d; state.staleNote = null;
+    } catch (e) { state.staleNote = staleText(e); }
+    if (state.view === 'lineup') render(false);
+    scheduleLineup();
+  }, LINEUP_REFRESH_MS);
+}
+
+async function findLeagues(name) {
+  LU.username = name; LU.formError = null; LU.leagues = null; LU.teams = null;
+  if (!name) { LU.formError = 'Enter your Sleeper username.'; return render(false); }
+  LU.busy = true; render(false);
+  try {
+    const d = await api('/api/lineup?user=' + encodeURIComponent(name));
+    LU.user = d.user; LU.leagues = d.leagues;
+    if (!d.leagues.length) LU.formError = `${d.user.name} has no Sleeper leagues for ${d.season}.`;
+  } catch (e) { LU.formError = e.message; }
+  LU.busy = false; render(false);
+}
+async function lineupClick(el) {
+  if (el.hasAttribute('data-lu-change')) {
+    LU.conn = null; LU.data = null; LU.leagues = null; LU.teams = null; LU.formError = null;
+    setPref('sleeper', null); clearTimeout(lineupTimer); render(true);
+    const box = document.getElementById('sleeper-user'); if (box) box.focus();
+    return;
+  }
+  if (el.dataset.luLeague) {
+    LU.league = LU.leagues.find((l) => l.id === el.dataset.luLeague); LU.busy = true; LU.formError = null; render(false);
+    try { LU.teams = (await api('/api/lineup?league=' + encodeURIComponent(LU.league.id))).teams; } catch (e) { LU.formError = e.message; }
+    LU.busy = false; render(false);
+    return;
+  }
+  if (el.dataset.luRoster) {
+    LU.conn = { username: LU.username, userId: LU.user && LU.user.id, league: { id: LU.league.id, name: LU.league.name }, rosterId: Number(el.dataset.luRoster) };
+    setPref('sleeper', LU.conn);
+    LU.leagues = null; LU.teams = null;
+    loadLineup();
+  }
+}
+
+function connectView() {
+  const err = LU.formError ? `<p class="warn" role="alert">${esc(LU.formError)}</p>` : '';
+  const form = `<form id="lu-user-form" class="lu-form" autocomplete="off">
+      <label for="sleeper-user">Sleeper username</label>
+      <div class="lu-in"><input id="sleeper-user" name="username" type="text" autocapitalize="none" spellcheck="false" value="${esc(LU.username)}">
+      <button type="submit"${LU.busy ? ' disabled' : ''}>${LU.busy && !LU.leagues ? 'Finding\u2026' : 'Find leagues'}</button></div></form>`;
+  let pick = '';
+  if (LU.teams) {
+    const me = LU.user && LU.user.id;
+    const teams = [...LU.teams].sort((a, b) => (b.ownerId === me) - (a.ownerId === me));
+    pick = `<div class="sgroup">Pick your team in ${esc(LU.league.name)}</div><div class="lu-pick">${teams.map((t) => `<button data-lu-roster="${t.rosterId}">
+      <b>${esc(t.name)}</b><span>${esc(t.owner || '')} \u00B7 ${esc(t.record)}</span>${t.ownerId === me ? '<span class="chip">You</span>' : ''}</button>`).join('')}</div>`;
+  } else if (LU.leagues && LU.leagues.length) {
+    pick = `<div class="sgroup">Pick a league</div><div class="lu-pick">${LU.leagues.map((l) => `<button data-lu-league="${esc(l.id)}">
+      <b>${esc(l.name)}</b><span>${esc(l.scoring)} \u00B7 ${esc(l.teams)} teams</span></button>`).join('')}</div>`;
+  }
+  return `<div class="hhead"><div><h1>Lineup</h1><p>Connect your Sleeper league</p></div></div>
+    <div class="card lu-intro"><p>See your starters and bench with this app's projections and matchup ratings, live points during games, and what to change before kickoff. Read only: nothing is changed in Sleeper.</p></div>
+    ${form}${err}${pick}`;
+}
+
+function luRow(p, week) {
+  if (p.empty) return `<div class="lu-row empty"><span class="lu-slot">${esc(p.slot)}</span><div class="who"><b>Empty</b><span>No player in this slot</span></div><div class="lu-pts"><b>\u2013</b></div></div>`;
+  const g = p.game, st = g ? g.status : null;
+  const when = p.bye ? 'Bye' : !g ? '' : st === 'live' ? 'Live' : st === 'final' ? 'Final' : `${dfmt(g.kickoff, { weekday: 'short' })} ${tfmt(g.kickoff)}`;
+  const where = p.opp ? `${p.away ? '@' : 'vs'} ${esc(p.opp)}` : '';
+  const played = (st === 'live' || st === 'final') && p.live !== null;
+  const main = played ? f1(p.live) : p.proj !== null ? f1(p.proj) : '\u2013';
+  const sub = played ? (p.proj !== null ? `proj ${f1(p.proj)}` : 'pts') : p.proj !== null ? `${f1(p.floor)}\u2013${f1(p.ceil)}` : '';
+  const inj = p.injury ? `<span class="chip${p.out ? ' dn' : ''}">${esc(p.injury)}</span>` : '';
+  const body = `<span class="lu-slot">${esc(p.slot)}</span>
+    <div class="who"><b>${esc(p.name)}</b><span>${[esc(p.team || ''), where].filter(Boolean).join(' \u00B7 ')}${when ? ` \u00B7 <span class="lu-st${st === 'live' ? ' on' : ''}">${esc(when)}</span>` : ''}</span>${inj}</div>
+    ${pill(p.rating)}<div class="lu-pts${played ? ' played' : ''}"><b>${main}</b><span>${sub}</span></div>`;
+  return p.id ? `<a class="lu-row${p.out || p.bye ? ' warnrow' : ''}" href="#player/${encodeURIComponent(p.id)}/${week}">${body}</a>`
+    : `<div class="lu-row${p.out || p.bye ? ' warnrow' : ''}">${body}</div>`;
+}
+
+function lineupView() {
+  if (!LU.conn) return connectView();
+  if (state.error && !LU.data) return `<div class="hhead"><div><h1>Lineup</h1><p>${esc(LU.conn.league.name)}</p></div></div>` + stateBox('Could not load your lineup', state.error, 'lineup');
+  const d = LU.data;
+  if (!d) return listSkeleton('Loading your lineup');
+  const t = d.team, o = d.opponent, tot = d.totals;
+  const side = (x, live, fin, r) => `<div class="lu-side${r ? ' r' : ''}"><b class="lu-name">${esc(x.name)}</b><span>${esc(x.record)}</span>
+    <b class="lu-live">${f1(live || 0)}</b><span class="lu-fin">Projected final ${f1(fin)}</span></div>`;
+  const match = o ? `<div class="lu-match">${side(t, tot.live, tot.projectedFinal)}<span class="vs">VS</span>${side(o, tot.oppLive, tot.oppProjectedFinal, true)}
+      <div class="lu-win" aria-hidden="true"><i style="width:${tot.winChance}%"></i></div><p class="lu-chance">${tot.winChance}% to win</p></div>`
+    : `<div class="lu-match solo">${side(t, tot.live, tot.projectedFinal)}<p class="lu-chance">No matchup this week.</p></div>`;
+  const alerts = d.alerts.length ? `<ul class="lu-alerts" aria-label="Lineup alerts">${d.alerts.map((a) => `<li class="${esc(a.tone)}">${esc(a.text)}</li>`).join('')}</ul>` : '';
+  const group = (name, label, ps) => `<div class="sgroup">${label}</div><div data-group="${name}">${ps.map((p) => luRow(p, d.week)).join('') || '<div class="empty">Nobody here.</div>'}</div>`;
+  const opp = o ? `<details class="lu-opp"><summary>${esc(o.name)}'s lineup \u00B7 proj ${f1(tot.oppProj)}<span class="chev">${ICON.chev}</span></summary>${o.starters.map((p) => luRow(p, d.week)).join('')}</details>` : '';
+  return `<div class="hhead"><div><h1>Lineup</h1><p>${esc(d.league.name)} \u00B7 Week ${d.week} \u00B7 ${esc(d.league.scoring.label)}</p></div></div>
+    ${staleNote()}${match}${alerts}
+    ${group('starters', `Starters \u00B7 proj ${f1(tot.proj)}`, t.starters)}${group('bench', 'Bench', t.bench)}${opp}
+    <div class="foot">Synced from Sleeper \u00B7 <button class="link" data-lu-change>Change league</button></div>
+    <p class="empty">Projections are this app's, converted to your league's points per catch and per passing touchdown; other custom scoring rules are not included. Live points come from Sleeper and use your league's exact scoring. The colored badge is the 0 to 10 matchup rating (10 is the easiest matchup).</p>`;
+}
+
 /* ---------- sheet ---------- */
 function sheetView() {
   if (!state.sheet || !state.match) { $sheet.hidden = true; $sheet.innerHTML = ''; return; }
@@ -795,9 +921,9 @@ function sheetView() {
 
 /* ---------- render ---------- */
 function render(reset) {
-  $screen.innerHTML = (state.refreshing ? '<div class="refreshing" role="status" aria-label="Updating"></div>' : '') + (state.view === 'game' ? gameView() : state.view === 'prefs' ? prefsView() : state.view === 'proj' ? projView() : state.view === 'player' ? playerView() : homeView());
-  const here = state.view === 'prefs' ? 'prefs' : state.view === 'proj' || state.view === 'player' ? 'proj' : 'home';
-  for (const k of ['home', 'proj', 'prefs']) {
+  $screen.innerHTML = (state.refreshing ? '<div class="refreshing" role="status" aria-label="Updating"></div>' : '') + (state.view === 'game' ? gameView() : state.view === 'prefs' ? prefsView() : state.view === 'proj' ? projView() : state.view === 'player' ? playerView() : state.view === 'lineup' ? lineupView() : homeView());
+  const here = state.view === 'prefs' ? 'prefs' : state.view === 'lineup' ? 'lineup' : state.view === 'proj' || state.view === 'player' ? 'proj' : 'home';
+  for (const k of ['home', 'proj', 'lineup', 'prefs']) {
     const a = document.getElementById('nav-' + k);
     if (k === here) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
@@ -816,6 +942,8 @@ document.addEventListener('error', (e) => {
 }, true);
 document.addEventListener('click', (e) => {
   if (e.target === $sheet) { state.sheet = null; sheetView(); return; }
+  const lu = e.target.closest('[data-lu-league],[data-lu-roster],[data-lu-change]');
+  if (lu) return lineupClick(lu);
   const t = e.target.closest('[data-tab],#swap,[data-pid],[data-close],[data-retry],[data-lpos],[data-ppos]');
   if (!t) return;
   if (t.dataset.tab) setTab(t.dataset.tab);
@@ -832,10 +960,16 @@ document.addEventListener('click', (e) => {
     const kind = t.dataset.retry;
     if (kind === 'live') loadLive(true);          // keep the numbers on screen while refreshing
     else if (kind === 'proj') loadProj();
+    else if (kind === 'lineup') loadLineup();
     else if (state.view === 'game') loadMatch(state.gid);
     else if (state.view === 'player') route();
     else loadHome(state.home && state.home.week);
   }
+});
+document.addEventListener('submit', (e) => {
+  if (e.target.id !== 'lu-user-form') return;
+  e.preventDefault();
+  findLeagues(e.target.elements.username.value.trim());
 });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'week') loadHome(+e.target.value);

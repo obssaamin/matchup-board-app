@@ -117,7 +117,7 @@ def test_schema_applies_twice_without_error(conn):
     with conn.cursor() as cur:
         cur.execute(S.ROOT.joinpath('db', 'schema.sql').read_text())
         cur.execute("select count(*) from information_schema.tables where table_schema = 'public'")
-        assert cur.fetchone()[0] == 10          # nine data tables plus schema_migrations
+        assert cur.fetchone()[0] == 11          # ten data tables plus schema_migrations
 
 
 @pytest.mark.db

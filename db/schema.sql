@@ -136,6 +136,19 @@ create table if not exists projections (
 create index if not exists projections_team_idx on projections (game_id, team, proj_ppr desc);
 
 
+-- Sleeper player ids mapped to ours (gsis ids, or DST:<team> for team defenses), for the Lineup tab.
+-- Refreshed by the sync at most once a day, as Sleeper asks (see sync/sleeper.py).
+create table if not exists sleeper_players (
+  sleeper_id    text primary key,
+  gsis_id       text,
+  full_name     text,
+  position      text,
+  team          text,
+  injury_status text,
+  updated_at    timestamptz not null default now()
+);
+create index if not exists sleeper_players_gsis_idx on sleeper_players (gsis_id);
+
 -- ---------------------------------------------------------------------------------------------
 -- One-time data migrations. Each runs once per database and records itself, so applying this file again is safe.
 -- ---------------------------------------------------------------------------------------------

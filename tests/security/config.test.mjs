@@ -58,8 +58,11 @@ test('frontend escapes values before putting them in HTML', () => {
   // caller escapes as a whole, so it is left out here; the E2E XSS test renders that path for real.
   const markup = app.replace(/function pairText[\s\S]*?\nfunction analysisView/, 'function analysisView');
   assert.match(app, /\$\{esc\(pairText\(/, 'pairText output is escaped by its caller');
+  assert.match(app, /\$\{esc\(LU\.formError\)\}/, 'lineup form errors are escaped where shown');
   for (const m of markup.matchAll(/\$\{([^}]*\.(full|name|nick|detail))\}/g)) {
     if (m[1].startsWith('esc(')) continue;                     // e.g. ${esc(plain(`${p.name} ...`))}
+    const line = markup.slice(markup.lastIndexOf('\n', m.index) + 1, markup.indexOf('\n', m.index));
+    if (/LU\.formError = /.test(line)) continue;                // plain-text message, escaped where shown (asserted below)
     assert.fail(`unescaped interpolation in app.js: \${${m[1]}}`);
   }
   assert.match(read('public/index.html'), /referrerpolicy|<script src="\/app.js"><\/script>/);

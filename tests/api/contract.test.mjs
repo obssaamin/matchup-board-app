@@ -71,8 +71,23 @@ describe('API contract', { skip }, () => {
     shape((await s.get('/api/status')).json, { lastSync: 'string?', summary: 'object?' });
   });
 
+  test('GET /api/lineup', async () => {
+    const LP = { slot: 'string', sleeperId: 'string', id: 'string?', name: 'string', pos: 'string?', team: 'string?', opp: 'string?',
+      game: 'object?', proj: 'number?', floor: 'number?', ceil: 'number?', rating: 'number?', injury: 'string?', out: 'boolean', bye: 'boolean',
+      locked: 'boolean', live: 'number?' };
+    const TEAM_ = { rosterId: 'number', name: 'string', record: 'string', points: 'number?', projectedFinal: 'number', starters: [LP], bench: [LP] };
+    const r = await s.get('/api/lineup?league=9001&roster=1');
+    assert.equal(r.status, 200);
+    shape(r.json, { league: { id: 'string', name: 'string', scoring: { rec: 'number', passTd: 'number', label: 'string' }, slots: ['string'] },
+      week: 'number', teams: [{ rosterId: 'number', name: 'string', record: 'string' }], team: TEAM_, opponent: TEAM_,
+      totals: { proj: 'number', live: 'number?', projectedFinal: 'number', oppProj: 'number?', winChance: 'number?' },
+      alerts: [{ type: 'string', tone: 'string', text: 'string' }] });
+    shape((await s.get('/api/lineup?user=testcoach')).json, { season: 'number', user: { id: 'string', name: 'string' },
+      leagues: [{ id: 'string', name: 'string', teams: 'number', scoring: 'string' }] });
+  });
+
   test('missing required parameters are 400s with an error message', async () => {
-    for (const p of ['/api/match', '/api/live', '/api/player']) {
+    for (const p of ['/api/match', '/api/live', '/api/player', '/api/lineup']) {
       const r = await s.get(p);
       assert.equal(r.status, 400, p);
       shape(r.json, { error: 'string' });
