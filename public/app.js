@@ -262,18 +262,52 @@ function fieldView(v) {
   <span class="scale">Easier<span class="bar"></span>Harder · 0.0 to 10.0</span></div>`;
 }
 
+/* ---- stat colors: green = good game, yellow = OK, red = poor. Only results that already happened are colored. ---- */
+// Per-game cutoffs, meant to be tuned. up(g, y): green at g or more, yellow at y or more, else red.
+// down(g, y): lower is better. plus(g, y): occasional plays (TDs, sacks, picks) are never red. bad(n): red at n or more.
+const up = (g, y) => (v) => (v >= g ? 'good' : v >= y ? 'ok' : 'bad');
+const down = (g, y) => (v) => (v <= g ? 'good' : v <= y ? 'ok' : 'bad');
+const plus = (g, y = g) => (v) => (v >= g ? 'good' : v >= y && v > 0 ? 'ok' : '');
+const bad = (n) => (v) => (v >= n ? 'bad' : '');
+const FUM = bad(0.5), SNAP = up(75, 50), TD = plus(0.5, 0.25);
+const RECEIVER = { car: null, ryd: plus(20, 10), rtd: TD, rectd: TD, fl: FUM, snap_pct: SNAP };
+const GRADES = {
+  QB: { cmp_pct: up(65, 58), pyd: up(250, 200), ptd: up(2, 1), int: down(0, 1), sk: down(1, 3), ryd: plus(30, 15), rtd: TD, fl: FUM, snap_pct: SNAP, ppr: up(18, 12) },
+  RB: { car: up(15, 10), ryd: up(70, 40), ypc: up(4, 3), rtd: TD, tgt: up(4, 2), rec: up(3, 2), recyd: up(30, 15), rectd: TD, fl: FUM, snap_pct: up(60, 40), ppr: up(14, 8) },
+  WR: { ...RECEIVER, tgt: up(7, 4), rec: up(5, 3), recyd: up(70, 40), ay: up(80, 40), tgt_pct: up(22, 15), ppr: up(14, 8) },
+  TE: { ...RECEIVER, tgt: up(6, 3), rec: up(4, 2), recyd: up(50, 30), ay: up(50, 25), tgt_pct: up(18, 12), ppr: up(11, 6) },
+  OL: { snap_pct: up(90, 70), tm_sk: down(1, 3), tm_ryd: up(120, 90) },
+  DL: { tkl: up(4, 2), sck: plus(0.5, 0.25), qbh: plus(1, 0.5), tfl: plus(1, 0.5) },
+  LB: { tkl: up(7, 4), tfl: plus(1, 0.5), sck: plus(0.5, 0.25), pd: plus(1, 0.5) },
+  CB: { tkl: up(5, 3), pd: plus(1, 0.5), int: plus(0.5, 0.2), snap_pct: up(80, 60) },
+  S: { tkl: up(6, 4), pd: plus(1, 0.5), int: plus(0.5, 0.2), ff: plus(0.5, 0.2) },
+  K: { fg_pct: up(85, 70), long: plus(50, 40), xp_pct: up(100, 90), ppr: up(9, 6) },
+  DST: { sck: up(3, 2), to: up(2, 1), pa: down(17, 24), ppr: up(8, 5) },
+};
+// Rates are worked out from their two parts; no attempts means no value (and no color).
+const RATES = { ypc: ['ryd', 'car', 1], cmp_pct: ['cmp', 'att', 100], fg_pct: ['fgm', 'fga', 100], xp_pct: ['xpm', 'xpa', 100] };
+const statVal = (s, k) => { const r = RATES[k]; return r ? (s[r[1]] ? (r[2] * (s[r[0]] || 0)) / s[r[1]] : null) : s[k]; };
+function grade(grp, key, v) {
+  const rule = GRADES[grp] && GRADES[grp][key];
+  if (!rule || v === null || v === undefined) return '';
+  const c = rule(Math.round(v * 10) / 10); // grade the number as it is shown
+  return c ? 'g-' + c : '';
+}
+const tint = (cls, text) => (cls ? `<span class="${cls}">${text}</span>` : text);
+const GRADE_KEY = `<p class="gkey">${tint('g-good', 'Good')} \u00B7 ${tint('g-ok', 'OK')} \u00B7 ${tint('g-bad', 'Poor')} for the position, per game</p>`;
+
 /* ---- stats ---- */
 const N = (v, a) => (a ? Math.round((v || 0) * 10) / 10 : (v || 0));
 const COLS = {
-  QB: { h: ['CMP/ATT', 'YDS', 'TD', 'INT'], f: (s, a) => [`${R(s.cmp || 0)}/${R(s.att || 0)}`, R(s.pyd || 0), N(s.ptd, a), N(s.int, a)] },
-  RB: { h: ['CAR', 'YDS', 'AVG', 'TD'], f: (s, a) => [R(s.car || 0), R(s.ryd || 0), s.car ? (s.ryd / s.car).toFixed(1) : '0.0', N(s.rtd, a)] },
-  WR: { h: ['REC', 'TGT', 'YDS', 'TD'], f: (s, a) => [N(s.rec, a), N(s.tgt, a), R(s.recyd || 0), N(s.rectd, a)] },
+  QB: { k: ['cmp_pct', 'pyd', 'ptd', 'int'], h: ['CMP/ATT', 'YDS', 'TD', 'INT'], f: (s, a) => [`${R(s.cmp || 0)}/${R(s.att || 0)}`, R(s.pyd || 0), N(s.ptd, a), N(s.int, a)] },
+  RB: { k: ['car', 'ryd', 'ypc', 'rtd'], h: ['CAR', 'YDS', 'AVG', 'TD'], f: (s, a) => [R(s.car || 0), R(s.ryd || 0), s.car ? (s.ryd / s.car).toFixed(1) : '0.0', N(s.rtd, a)] },
+  WR: { k: ['rec', 'tgt', 'recyd', 'rectd'], h: ['REC', 'TGT', 'YDS', 'TD'], f: (s, a) => [N(s.rec, a), N(s.tgt, a), R(s.recyd || 0), N(s.rectd, a)] },
   TE: null,
-  OL: { h: ['SNAPS', 'SNAP%', 'TM SK', 'TM RUSH'], f: (s, a) => [R(s.snaps || 0), R(s.snap_pct || 0) + '%', N(s.tm_sk, a), R(s.tm_ryd || 0)] },
-  DL: { h: ['TKL', 'SCK', 'QBH', 'TFL'], f: (s, a) => [N(s.tkl, a), N(s.sck, a), N(s.qbh, a), N(s.tfl, a)] },
-  LB: { h: ['TKL', 'TFL', 'SCK', 'PD'], f: (s, a) => [N(s.tkl, a), N(s.tfl, a), N(s.sck, a), N(s.pd, a)] },
-  CB: { h: ['TKL', 'PD', 'INT', 'SNAP%'], f: (s, a) => [N(s.tkl, a), N(s.pd, a), N(s.int, a), R(s.snap_pct || 0) + '%'] },
-  S: { h: ['TKL', 'PD', 'INT', 'FF'], f: (s, a) => [N(s.tkl, a), N(s.pd, a), N(s.int, a), N(s.ff, a)] },
+  OL: { k: ['snaps', 'snap_pct', 'tm_sk', 'tm_ryd'], h: ['SNAPS', 'SNAP%', 'TM SK', 'TM RUSH'], f: (s, a) => [R(s.snaps || 0), R(s.snap_pct || 0) + '%', N(s.tm_sk, a), R(s.tm_ryd || 0)] },
+  DL: { k: ['tkl', 'sck', 'qbh', 'tfl'], h: ['TKL', 'SCK', 'QBH', 'TFL'], f: (s, a) => [N(s.tkl, a), N(s.sck, a), N(s.qbh, a), N(s.tfl, a)] },
+  LB: { k: ['tkl', 'tfl', 'sck', 'pd'], h: ['TKL', 'TFL', 'SCK', 'PD'], f: (s, a) => [N(s.tkl, a), N(s.tfl, a), N(s.sck, a), N(s.pd, a)] },
+  CB: { k: ['tkl', 'pd', 'int', 'snap_pct'], h: ['TKL', 'PD', 'INT', 'SNAP%'], f: (s, a) => [N(s.tkl, a), N(s.pd, a), N(s.int, a), R(s.snap_pct || 0) + '%'] },
+  S: { k: ['tkl', 'pd', 'int', 'ff'], h: ['TKL', 'PD', 'INT', 'FF'], f: (s, a) => [N(s.tkl, a), N(s.pd, a), N(s.int, a), N(s.ff, a)] },
 };
 COLS.TE = COLS.WR;
 
@@ -283,8 +317,9 @@ function statsTable(p, limit) {
   if (!games.length || !cols) return '<div class="empty">No earlier games this season.</div>';
   const keys = [...new Set(games.flatMap((g) => Object.keys(g.s)))];
   const mean = Object.fromEntries(keys.map((k) => [k, avg(games.map((g) => g.s[k] || 0))]));
-  const rows = games.map((g) => `<tr><td>W${g.week} ${g.away ? '@' : 'vs'} ${esc(g.opp || '')}</td>${cols.f(g.s, false).map((x) => `<td>${x}</td>`).join('')}</tr>`).join('');
-  return `<div class="tw"><table class="st"><thead><tr><th>Game</th>${cols.h.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows}<tr class="avg"><td>Avg</td>${cols.f(mean, true).map((x) => `<td>${x}</td>`).join('')}</tr></tbody></table></div>`;
+  const cells = (s, a) => cols.f(s, a).map((x, i) => `<td class="${grade(p.grp, cols.k[i], statVal(s, cols.k[i]))}">${x}</td>`).join('');
+  const rows = games.map((g) => `<tr><td>W${g.week} ${g.away ? '@' : 'vs'} ${esc(g.opp || '')}</td>${cells(g.s, false)}</tr>`).join('');
+  return `<div class="tw"><table class="st"><thead><tr><th>Game</th>${cols.h.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows}<tr class="avg"><td>Avg</td>${cells(mean, true)}</tr></tbody></table></div>${GRADE_KEY}`;
 }
 
 const GROUPS = [['QB', 'Quarterbacks'], ['RB', 'Running backs'], ['WR', 'Wide receivers'], ['TE', 'Tight ends'], ['OL', 'Offensive line'],
@@ -414,7 +449,7 @@ function projTeamBlock(team, list, max) {
   const shown = [...list.filter((p) => !kd(p)).slice(0, 10), ...list.filter((p) => p.grp === 'K'), ...list.filter((p) => p.grp === 'DST')];
   const rows = shown.map((p) => {
     const has = p.actual !== null && p.actual !== undefined;
-    const right = has ? `<b>${f1(p.actual)}</b><span>proj ${f1(p.proj)}</span>` : `<b>${f1(p.proj)}</b><span>${f1(p.floor)}\u2013${f1(p.ceil)}</span>`;
+    const right = has ? `<b class="${grade(p.grp, 'ppr', p.actual)}">${f1(p.actual)}</b><span>proj ${f1(p.proj)}</span>` : `<b>${f1(p.proj)}</b><span>${f1(p.floor)}\u2013${f1(p.ceil)}</span>`;
     const r = p.drivers && p.drivers.rating !== undefined ? p.drivers.rating : null;
     return `<details class="srow prj"><summary>${avatar({ name: p.name, injury: p.injury }, 34, 'off')}<div class="who"><b>${esc(p.name)}</b><span>${esc(posName(p.grp))}${p.availability ? ' \u00B7 ' + esc(cap(p.availability)) : ''}</span></div>${rating(r)}<div class="pj${has ? ' fin' : ''}">${right}</div><span class="chev">${ICON.chev}</span></summary>
       <div class="pbody">${rangeBar(p, max)}<p class="pline">${esc(lineText(p.grp, p.line))}</p><div class="chips">${driverChips(p)}</div></div></details>`;
@@ -435,12 +470,19 @@ function projTab(m, v) {
 
 /* ---- live fantasy stats ---- */
 const LIVE_POS = ['ALL', 'QB', 'RB', 'WR', 'TE'];
-function liveLine(s) {
+// While a game is on, running totals only turn green once they get there; rates, picks and fumbles show right away.
+const LIVE_NOW = ['cmp_pct', 'ypc', 'int'];
+function liveLine(s, grp, final) {
   if (!s) return '';
   const o = [];
-  if (s.pass && s.pass.att) o.push(`${R(s.pass.cmp)}/${R(s.pass.att)}, ${R(s.pass.yds)} yds, ${R(s.pass.td)} TD${s.pass.int ? `, ${R(s.pass.int)} INT` : ''}`);
-  if (s.rush && s.rush.car) o.push(`${R(s.rush.car)} car, ${R(s.rush.yds)} yds${s.rush.td ? `, ${R(s.rush.td)} TD` : ''}`);
-  if (s.rec && (s.rec.tgt || s.rec.rec)) o.push(`${R(s.rec.rec)}/${R(s.rec.tgt)} rec, ${R(s.rec.yds)} yds${s.rec.td ? `, ${R(s.rec.td)} TD` : ''}`);
+  const n = (key, v, text = R(v)) => {
+    const c = grade(grp, key, v);
+    return tint(final || LIVE_NOW.includes(key) || c === 'g-good' ? c : '', text);
+  };
+  const P = s.pass, U = s.rush, C = s.rec;
+  if (P && P.att) o.push(`${n('cmp_pct', (100 * P.cmp) / P.att, `${R(P.cmp)}/${R(P.att)}`)}, ${n('pyd', P.yds)} yds, ${n('ptd', P.td)} TD${P.int ? `, ${n('int', P.int)} INT` : ''}`);
+  if (U && U.car) o.push(`${n('car', U.car)} car, ${n('ryd', U.yds)} yds, ${n('ypc', U.yds / U.car, f1(U.yds / U.car))} avg${U.td ? `, ${n('rtd', U.td)} TD` : ''}`);
+  if (C && (C.tgt || C.rec)) o.push(`${n('rec', C.rec)}/${n('tgt', C.tgt)} rec, ${n('recyd', C.yds)} yds${C.td ? `, ${n('rectd', C.td)} TD` : ''}`);
   return o.join(' \u00B7 ');
 }
 function liveView(v) {
@@ -461,11 +503,12 @@ function liveView(v) {
     const sub = pre ? (p.proj ? `Range ${f1(p.proj.floor)}\u2013${f1(p.proj.ceil)}` : '')
       : pj === null ? '' : inPlay && p.pace !== null ? `Proj ${f1(pj)} \u00B7 On pace for ${f1(p.pace)}` : `Proj ${f1(pj)}`;
     const bar = !pre && pj ? `<span class="pace"><i class="${p.ppr >= pj ? 'over' : ''}" style="width:${Math.min(100, (p.ppr / pj) * 100)}%"></i></span>` : '';
-    return `<div class="lrow"><div class="lw"><b>${esc(p.name)}</b><span>${esc(p.team || '')}${p.grp ? ' \u00B7 ' + esc(p.grp) : ''}</span><em>${esc(liveLine(p.live) || (pre ? '' : 'No stats yet'))}</em></div>
-      <div class="lp"><b>${big}</b><span>${pre ? 'PROJ' : 'PPR'}</span></div>${bar}${sub ? `<div class="lsub">${sub}</div>` : ''}</div>`;
+    const pc = pre ? '' : grade(p.grp, 'ppr', p.ppr);
+    return `<div class="lrow"><div class="lw"><b>${esc(p.name)}</b><span>${esc(p.team || '')}${p.grp ? ' \u00B7 ' + esc(p.grp) : ''}</span><em>${liveLine(p.live, p.grp, !inPlay) || (pre ? '' : 'No stats yet')}</em></div>
+      <div class="lp"><b class="${!inPlay || pc === 'g-good' ? pc : ''}">${big}</b><span>${pre ? 'PROJ' : 'PPR'}</span></div>${bar}${sub ? `<div class="lsub">${sub}</div>` : ''}</div>`;
   }).join('');
   const note = L.error ? `Refresh failed (${esc(L.error)}). Showing the last update.` : '';
-  return `${head}${chips}${note ? `<p class="warn">${note}</p>` : ''}${rows || '<div class="empty">No fantasy players to show yet.</div>'}
+  return `${head}${chips}${pre ? '' : GRADE_KEY}${note ? `<p class="warn">${note}</p>` : ''}${rows || '<div class="empty">No fantasy players to show yet.</div>'}
     <div class="foot">${L.at ? 'Updated ' + tfmt(L.at) + ' \u00B7 ' : ''}${d.source === 'nflverse' ? 'Final stats from nflverse' : inPlay ? 'Refreshes every 15 seconds' : 'Live feed: ESPN'} \u00B7 <button class="link" data-retry="live">Refresh</button></div>
     <p class="empty">PPR: 1 point per catch, 0.1 per rush or receiving yard, 0.04 per passing yard, 6 per rushing or receiving touchdown, 4 per passing touchdown, \u22122 per interception or lost fumble. Live numbers leave out two-point conversions. On pace = points so far plus the pre-game projection for the share of the game left.</p>`;
 }
@@ -475,7 +518,7 @@ function liveView(v) {
 const n0 = (k) => (s) => s[k] ?? 0;
 const PCOLS = {
   QB: [['CMP', 'cmp'], ['ATT', 'att'], ['PASS YD', 'pyd'], ['PASS TD', 'ptd'], ['INT', 'int'], ['SCK', 'sk'], ['CAR', 'car'], ['RUSH YD', 'ryd'], ['RUSH TD', 'rtd'], ['FUM', 'fl'], ['SNAP%', 'snap_pct', 'avg']],
-  RB: [['CAR', 'car'], ['RUSH YD', 'ryd'], ['RUSH TD', 'rtd'], ['TGT', 'tgt'], ['REC', 'rec'], ['REC YD', 'recyd'], ['REC TD', 'rectd'], ['FUM', 'fl'], ['SNAP%', 'snap_pct', 'avg']],
+  RB: [['CAR', 'car'], ['RUSH YD', 'ryd'], ['AVG', 'ypc', 'rate'], ['RUSH TD', 'rtd'], ['TGT', 'tgt'], ['REC', 'rec'], ['REC YD', 'recyd'], ['REC TD', 'rectd'], ['FUM', 'fl'], ['SNAP%', 'snap_pct', 'avg']],
   WR: [['TGT', 'tgt'], ['REC', 'rec'], ['REC YD', 'recyd'], ['REC TD', 'rectd'], ['AIR YD', 'ay'], ['TGT%', 'tgt_pct', 'avg'], ['CAR', 'car'], ['RUSH YD', 'ryd'], ['RUSH TD', 'rtd'], ['FUM', 'fl'], ['SNAP%', 'snap_pct', 'avg']],
   K: [['FGM', 'fgm'], ['FGA', 'fga'], ['LONG', 'long', 'max'], ['XPM', 'xpm'], ['XPA', 'xpa']],
   DST: [['SACKS', 'sck'], ['TAKEAWAYS', 'to'], ['PTS ALLOWED', 'pa']],
@@ -491,6 +534,7 @@ function playerView() {
   // older rows (synced before this page existed) may not carry every stat: show a dash instead of a false zero
   const show = (v) => (v === undefined || v === null ? '\u2013' : String(Math.round(v * 10) / 10));
   const combine = (key, how) => {
+    if (how === 'rate') { const [a, b] = RATES[key]; return statVal({ [a]: combine(a), [b]: combine(b) }, key); }
     const v = games.map((g) => g.s[key]).filter((x) => x !== undefined && x !== null);
     if (!v.length) return null;
     return how === 'avg' ? avg(v) : how === 'max' ? Math.max(...v) : v.reduce((a, b) => a + b, 0);
@@ -510,11 +554,22 @@ function playerView() {
     week = `<div class="mkcard"><p>${when}</p>${j ? `<div class="pbig"><b>${f1(j.proj)}</b><span>projected points</span></div>${rangeBar(j, scaleMax([j]))}<p>${lineText(j.grp, j.line)}</p><div class="chips">${driverChips(j)}</div>` : `<p><b>${why}</b></p>`}<a class="pgame" href="#game/${encodeURIComponent(n.game)}/proj">See the full matchup</a></div>`;
   }
 
-  const rows = games.map((g) => `<tr><td>W${g.week} ${g.away ? '@' : 'vs'} ${esc(g.opp || '')}</td><td><b>${show(g.s.ppr)}</b></td><td>${g.proj === null ? '\u2013' : f1(g.proj)}</td>${cols.map(([, k]) => `<td>${show(g.s[k])}</td>`).join('')}</tr>`).join('');
-  const sum = `<tr class="avg"><td>Season</td><td>${show(total)}</td><td></td>${cols.map(([, k, how]) => `<td>${show(combine(k, how))}</td>`).join('')}</tr>`;
-  const per = `<tr class="avg"><td>Per game</td><td>${pts.length ? f1(total / pts.length) : '\u2013'}</td><td></td>${cols.map(([, k, how]) => { const v = combine(k, how); return `<td>${v === null ? '\u2013' : how ? show(v) : f1(v / games.length)}</td>`; }).join('')}</tr>`;
+  const AS_RATE = { cmp: 'cmp_pct', fgm: 'fg_pct', xpm: 'xp_pct' }; // made/completed columns are graded on their percentage
+  const gkey = (k) => AS_RATE[k] || k;
+  const td = (cls, text) => `<td class="${cls}">${text}</td>`;
+  const rows = games.map((g) => `<tr><td>W${g.week} ${g.away ? '@' : 'vs'} ${esc(g.opp || '')}</td>${td(grade(p.grp, 'ppr', g.s.ppr), `<b>${show(g.s.ppr)}</b>`)}<td>${g.proj === null ? '\u2013' : f1(g.proj)}</td>${cols.map(([, k]) => td(grade(p.grp, gkey(k), statVal(g.s, gkey(k))), show(statVal(g.s, k)))).join('')}</tr>`).join('');
+  // season totals are not graded (the cutoffs are per game), but rates and the longest kick still are
+  const sum = `<tr class="avg"><td>Season</td><td>${show(total)}</td><td></td>${cols.map(([, k, how]) => {
+    const key = gkey(k), graded = RATES[key] || how === 'avg' || how === 'max';
+    return td(graded ? grade(p.grp, key, RATES[key] ? combine(key, 'rate') : combine(k, how)) : '', show(combine(k, how)));
+  }).join('')}</tr>`;
+  const ppg = pts.length ? total / pts.length : null;
+  const per = `<tr class="avg"><td>Per game</td>${td(grade(p.grp, 'ppr', ppg), ppg === null ? '\u2013' : f1(ppg))}<td></td>${cols.map(([, k, how]) => {
+    const v = combine(k, how), key = gkey(k), shown = v === null || how ? v : v / games.length;
+    return td(grade(p.grp, key, RATES[key] ? combine(key, 'rate') : shown), shown === null ? '\u2013' : how ? show(shown) : f1(shown));
+  }).join('')}</tr>`;
   const log = games.length
-    ? `<div class="tw"><table class="st log"><thead><tr><th>Game</th><th>PTS</th><th>PROJ</th>${cols.map(([h]) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows}${sum}${per}</tbody></table></div>`
+    ? `<div class="tw"><table class="st log"><thead><tr><th>Game</th><th>PTS</th><th>PROJ</th>${cols.map(([h]) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows}${sum}${per}</tbody></table></div>${GRADE_KEY}`
     : '<div class="empty">No games played this season.</div>';
 
   return `${back}
@@ -522,7 +577,7 @@ function playerView() {
       ${d.injury && d.injury.week >= d.week - 1 ? `<span class="chip dn">${esc(d.injury.status)} \u00B7 Week ${d.injury.week}${d.injury.detail ? ' \u00B7 ' + esc(d.injury.detail) : ''}</span>` : ''}</div></header>
     ${week}
     <div class="sgroup">${d.season} season</div>
-    <div class="mkcard"><div class="mkgrid">${tile('Games', games.length)}${tile(p.grp === 'K' || p.grp === 'DST' ? 'Points' : 'PPR points', f1(total))}${tile('Per game', pts.length ? f1(total / pts.length) : '\u2013')}${tile('Best', pts.length ? f1(Math.max(...pts)) : '\u2013')}</div></div>
+    <div class="mkcard"><div class="mkgrid">${tile('Games', games.length)}${tile(p.grp === 'K' || p.grp === 'DST' ? 'Points' : 'PPR points', f1(total))}${tile('Per game', pts.length ? tint(grade(p.grp, 'ppr', total / pts.length), f1(total / pts.length)) : '\u2013')}${tile('Best', pts.length ? tint(grade(p.grp, 'ppr', Math.max(...pts)), f1(Math.max(...pts))) : '\u2013')}</div></div>
     <div class="sgroup">Game log</div>${log}`;
 }
 
@@ -556,7 +611,7 @@ function projView() {
     const has = p.actual !== null && p.actual !== undefined;
     return `<a class="prj-row" data-pos="${esc(p.grp)}" data-q="${esc(plain(`${p.name} ${p.team}`))}" data-rank="${i + 1}" href="#player/${encodeURIComponent(p.id)}/${d.week}"><span class="rk">${i + 1}</span>
       <div class="who"><b>${esc(p.name)}</b><span>${esc(p.team)} \u00B7 ${esc(posName(p.grp))} \u00B7 ${p.away ? '@' : 'vs'} ${esc(p.opp)}${p.availability ? ' \u00B7 ' + esc(cap(p.availability)) : ''}</span>${rangeBar({ floor: p.floor, ceil: p.ceil, proj: p.proj, actual: p.actual }, max)}</div>
-      ${rating(p.rating)}<div class="pj${has ? ' fin' : ''}">${has ? `<b>${f1(p.actual)}</b><span>proj ${f1(p.proj)}</span>` : `<b>${f1(p.proj)}</b><span>${dfmt(p.kickoff, { weekday: 'short' })} ${tfmt(p.kickoff)}</span>`}</div></a>`;
+      ${rating(p.rating)}<div class="pj${has ? ' fin' : ''}">${has ? `<b class="${grade(p.grp, 'ppr', p.actual)}">${f1(p.actual)}</b><span>proj ${f1(p.proj)}</span>` : `<b>${f1(p.proj)}</b><span>${dfmt(p.kickoff, { weekday: 'short' })} ${tfmt(p.kickoff)}</span>`}</div></a>`;
   }).join('');
   return `<div class="hhead"><div><h1>Players</h1><p>${cur ? esc(weekLabel(cur)) : ''} \u00B7 Full PPR</p></div>
     <label class="weeksel"><select id="pweek" aria-label="Select week">${opts}</select>${ICON.down}</label></div>${chips}

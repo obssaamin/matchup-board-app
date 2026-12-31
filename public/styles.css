@@ -432,3 +432,10 @@ h1,h2,h3{font-weight:700}
   .field .pl:hover .nm{text-decoration:underline}
   .back:hover,.swap:hover,.close:hover{border-color:var(--accent)}
 }
+
+/* stat colors for results that already happened (yellow is kept apart from the amber accent) */
+.g-good{color:var(--easy)!important}
+.g-ok{color:#FFE853!important}
+.g-bad{color:var(--hard)!important}
+.gkey{margin:6px 0 10px;color:var(--muted);font-size:11px}
+.mk span.g-good,.mk span.g-ok,.mk span.g-bad{display:inline;font-size:inherit;letter-spacing:inherit}
