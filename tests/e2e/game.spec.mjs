@@ -68,9 +68,7 @@ test('live tab auto-refreshes and keeps the last numbers when a refresh fails', 
   expect(hits).toBe(1);
 });
 
-test.fixme('manual Refresh keeps the last numbers when it fails', async ({ page }) => {
-  // Known bug: the Refresh button calls loadLive(false), which clears the data before fetching, so a failed
-  // manual refresh replaces the list with "Live stats are unavailable". Fix: call loadLive(true) from the button.
+test('manual Refresh keeps the last numbers when it fails', async ({ page }) => {
   await page.getByRole('tab', { name: /Live/ }).click();
   await expect(page.locator('.lrow', { hasText: 'Josh Allen' })).toBeVisible();
   await page.route('**/api/live*', (route) => route.fulfill({ status: 502, json: { error: 'feed timeout' } }));

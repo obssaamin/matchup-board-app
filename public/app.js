@@ -149,13 +149,43 @@ function scheduleScores() {
 }
 
 function stopLive() { clearTimeout(liveTimer); liveTimer = null; }
+// What moved since the previous refresh: player key -> points gained, and each team's score change.
+const liveKey = (p) => p.id || `espn:${p.espnId}`;
+function liveChanges(prev, next) {
+  const before = new Map(prev.players.map((p) => [liveKey(p), p.ppr]));
+  const players = new Map();
+  for (const p of next.players) {
+    const was = before.get(liveKey(p));
+    const d = was === undefined ? 0 : Math.round((p.ppr - was) * 10) / 10;
+    if (Math.abs(d) >= 0.1) players.set(liveKey(p), d);
+  }
+  const ps = prev.game.score || {}, ns = next.game.score || {};
+  const team = (k) => (ps[k] != null && ns[k] != null ? ns[k] - ps[k] : 0);
+  return { players, away: team('away'), home: team('home') };
+}
+const signed = (d) => (d > 0 ? '+' : '\u2212') + f1(Math.abs(d));
+const BUMP_MS = 2500;
+function announce(text) { const el = document.getElementById('announce'); if (el && text) el.textContent = text; }
+
 async function loadLive(silent) {
   const gid = state.gid;
   if (!silent || !state.live || state.live.gid !== gid) { state.live = { gid, data: null, error: null, loading: true, at: null }; render(false); }
+  else state.live = { ...state.live, loading: true };
+  const prev = state.live.data;
   try {
     const data = await api('/api/live?game=' + encodeURIComponent(gid));
     if (state.gid !== gid) return;
-    state.live = { gid, data, error: null, loading: false, at: Date.now() };
+    const changes = prev ? liveChanges(prev, data) : null;
+    const moved = changes && (changes.players.size || changes.away || changes.home);
+    state.live = { gid, data, error: null, loading: false, at: Date.now(), changes: moved ? changes : null, bumpUntil: moved ? Date.now() + BUMP_MS : 0 };
+    if (moved) {
+      const names = new Map(data.players.map((p) => [liveKey(p), p.name]));
+      announce([...changes.players].filter(([, d]) => d > 0).map(([k, d]) => `${names.get(k)} ${signed(d)}`)
+        .concat(changes.away ? [`${data.game && state.match ? state.match.game.away.abbr : 'Away'} ${signed(changes.away)}`] : [],
+          changes.home ? [`${data.game && state.match ? state.match.game.home.abbr : 'Home'} ${signed(changes.home)}`] : []).join(', '));
+      const mark = state.live;
+      setTimeout(() => { if (state.live === mark && state.view === 'game' && state.tab === 'live') render(false); }, BUMP_MS + 50);
+    }
   } catch (e) {
     if (state.gid !== gid) return;
     state.live = { ...state.live, gid, error: e.message, loading: false };   // keep the last good numbers on screen
@@ -548,7 +578,9 @@ function liveView(v) {
   const d = L.data, gm = d.game, g = v.g, pre = gm.state === 'pre', inPlay = gm.state === 'in';
   const sc = gm.score || {};
   const status = pre ? `Kickoff ${dfmt(g.kickoff, { weekday: 'short' })} ${tfmt(g.kickoff)}` : gm.state === 'post' ? 'Final' : (gm.detail || 'In progress');
-  const head = `<div class="lvhead"><div class="lvteams"><span>${esc(g.away.abbr)} <b>${sc.away ?? '\u2013'}</b></span><span>${esc(g.home.abbr)} <b>${sc.home ?? '\u2013'}</b></span></div>
+  const ch = L.changes, bumping = ch && Date.now() < L.bumpUntil;
+  const bump = (on) => (on && bumping ? ' class="bump"' : '');
+  const head = `<div class="lvhead"><div class="lvteams"><span class="away">${esc(g.away.abbr)} <b${bump(ch && ch.away)}>${sc.away ?? '\u2013'}</b></span><span class="home">${esc(g.home.abbr)} <b${bump(ch && ch.home)}>${sc.home ?? '\u2013'}</b></span></div>
     <div class="lvst${inPlay ? ' on' : ''}">${inPlay ? '<i class="dot"></i>' : ''}${esc(status)}</div></div>`;
   const chips = `<div class="chips pos">${LIVE_POS.map((x) => `<button data-lpos="${x}" aria-pressed="${state.livePos === x}">${x === 'ALL' ? 'All' : x}</button>`).join('')}</div>`;
   let list = d.players.filter((p) => state.livePos === 'ALL' || p.grp === state.livePos);
@@ -560,8 +592,11 @@ function liveView(v) {
       : pj === null ? '' : inPlay && p.pace !== null ? `Proj ${f1(pj)} \u00B7 On pace for ${f1(p.pace)}` : `Proj ${f1(pj)}`;
     const bar = !pre && pj ? `<span class="pace"><i class="${p.ppr >= pj ? 'over' : ''}" style="width:${Math.min(100, (p.ppr / pj) * 100)}%"></i></span>` : '';
     const pc = pre ? '' : grade(p.grp, 'ppr', p.ppr);
+    const moved = !pre && ch ? ch.players.get(liveKey(p)) : undefined;
+    const bcls = [!inPlay || pc === 'g-good' ? pc : '', moved && bumping ? 'bump' : ''].filter(Boolean).join(' ');
+    const delta = moved ? `<span class="delta ${moved > 0 ? 'up' : 'dn'}">${signed(moved)}</span>` : '';
     return `<div class="lrow"><div class="lw"><b>${esc(p.name)}</b><span>${esc(p.team || '')}${p.grp ? ' \u00B7 ' + esc(p.grp) : ''}</span><em>${liveLine(p.live, p.grp, !inPlay) || (pre ? '' : 'No stats yet')}</em></div>
-      <div class="lp"><b class="${!inPlay || pc === 'g-good' ? pc : ''}">${big}</b><span>${pre ? 'PROJ' : 'PPR'}</span></div>${bar}${sub ? `<div class="lsub">${sub}</div>` : ''}</div>`;
+      <div class="lp"><b class="${bcls}">${big}</b>${delta}<span>${pre ? 'PROJ' : 'PPR'}</span></div>${bar}${sub ? `<div class="lsub">${sub}</div>` : ''}</div>`;
   }).join('');
   const note = L.error ? `Refresh failed (${esc(L.error)}). Showing the last update.` : '';
   return `${head}${chips}${pre ? '' : GRADE_KEY}${note ? `<p class="warn">${note}</p>` : ''}${rows || '<div class="empty">No fantasy players to show yet.</div>'}
@@ -774,7 +809,7 @@ document.addEventListener('click', (e) => {
   else if (t.hasAttribute('data-close')) { state.sheet = null; sheetView(); }
   else if (t.hasAttribute('data-retry')) {
     const kind = t.dataset.retry;
-    if (kind === 'live') loadLive(false);
+    if (kind === 'live') loadLive(true);          // keep the numbers on screen while refreshing
     else if (kind === 'proj') loadProj();
     else if (state.view === 'game') loadMatch(state.gid);
     else if (state.view === 'player') route();
