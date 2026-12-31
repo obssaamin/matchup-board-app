@@ -247,7 +247,16 @@ function defenseRows(def, form) {
 
 const side = (p) => (p.unit === 'off' ? 'off' : 'def');
 // A player's photo sits over his initials, which stay visible if there is no photo or it fails to load.
-const face = (p) => (p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '');
+// The originals are about 3400px wide, so ask the image host for a 320px copy (enough for a sharp 77px avatar).
+function smallPhoto(url) {
+  if (url.includes('static.www.nfl.com/')) return url.replace('/f_auto,q_auto/', '/f_auto,q_auto,w_320,c_limit/');
+  return url.replace(/^https:\/\/a\.espncdn\.com(\/i\/headshots\/[^?]+)$/, 'https://a.espncdn.com/combiner/i?img=$1&w=320&h=233');
+}
+const face = (p) => {
+  if (!p.photo) return '';
+  const small = smallPhoto(p.photo);
+  return `<img src="${esc(small)}"${small === p.photo ? '' : ` data-full="${esc(p.photo)}"`} alt="" loading="lazy" referrerpolicy="no-referrer">`;
+};
 function avatar(p, size, unit) {
   const ini = p.name.replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase();
   const u = unit === 'off' ? 'off' : 'def';
@@ -347,7 +356,7 @@ function statsView(v) {
     if (!ps.length) continue;
     out += `<div class="sgroup">${label} · ${esc((unitOf(ps[0]) === 'off' ? v.offTeam : v.defTeam).nick)}</div>`;
     for (const p of ps) {
-      out += `<details class="srow"${first ? ' open' : ''}><summary>${avatar(p, 34, unitOf(p))}<div class="who"><b>${esc(p.name)}</b><span>${esc(p.pos)}</span></div>${p.grp === 'K' || p.grp === 'DST' ? '' : pill(p.rating)}<span class="chev">${ICON.chev}</span></summary>${statsTable(p, 5)}</details>`;
+      out += `<details class="srow"${first ? ' open' : ''}><summary>${avatar(p, 41, unitOf(p))}<div class="who"><b>${esc(p.name)}</b><span>${esc(p.pos)}</span></div>${p.grp === 'K' || p.grp === 'DST' ? '' : pill(p.rating)}<span class="chev">${ICON.chev}</span></summary>${statsTable(p, 5)}</details>`;
       first = false;
     }
   }
@@ -466,7 +475,7 @@ function projTeamBlock(team, list, max) {
     const has = p.actual !== null && p.actual !== undefined;
     const right = has ? `<b class="${grade(p.grp, 'ppr', p.actual)}">${f1(p.actual)}</b><span>proj ${f1(p.proj)}</span>` : `<b>${f1(p.proj)}</b><span>${f1(p.floor)}\u2013${f1(p.ceil)}</span>`;
     const r = p.drivers && p.drivers.rating !== undefined ? p.drivers.rating : null;
-    return `<details class="srow prj"><summary>${avatar({ name: p.name, injury: p.injury, photo: p.photo }, 34, 'off')}<div class="who"><b>${esc(p.name)}</b><span>${esc(posName(p.grp))}${p.availability ? ' \u00B7 ' + esc(cap(p.availability)) : ''}</span></div>${rating(r)}<div class="pj${has ? ' fin' : ''}">${right}</div><span class="chev">${ICON.chev}</span></summary>
+    return `<details class="srow prj"><summary>${avatar({ name: p.name, injury: p.injury, photo: p.photo }, 41, 'off')}<div class="who"><b>${esc(p.name)}</b><span>${esc(posName(p.grp))}${p.availability ? ' \u00B7 ' + esc(cap(p.availability)) : ''}</span></div>${rating(r)}<div class="pj${has ? ' fin' : ''}">${right}</div><span class="chev">${ICON.chev}</span></summary>
       <div class="pbody">${rangeBar(p, max)}<p class="pline">${esc(lineText(p.grp, p.line))}</p><div class="chips">${driverChips(p)}</div></div></details>`;
   }).join('');
   return `<div class="sgroup">${esc(team.nick)}</div>${rows || '<div class="empty">No projections for this team.</div>'}`;
@@ -588,7 +597,7 @@ function playerView() {
     : '<div class="empty">No games played this season.</div>';
 
   return `${back}
-    <header class="phead">${p.photo ? avatar(p, 64, 'off') : ''}${p.team ? logo(p.team) : ''}<div><h1>${esc(p.name)}</h1><p>${esc(posName(p.grp))}${p.number !== null && p.number !== undefined ? ' \u00B7 #' + p.number : ''}${p.team ? ' \u00B7 ' + esc(p.team.name) : ''}</p>
+    <header class="phead">${p.photo ? avatar(p, 77, 'off') : ''}${p.team ? logo(p.team) : ''}<div><h1>${esc(p.name)}</h1><p>${esc(posName(p.grp))}${p.number !== null && p.number !== undefined ? ' \u00B7 #' + p.number : ''}${p.team ? ' \u00B7 ' + esc(p.team.name) : ''}</p>
       ${d.injury && d.injury.week >= d.week - 1 ? `<span class="chip dn">${esc(d.injury.status)} \u00B7 Week ${d.injury.week}${d.injury.detail ? ' \u00B7 ' + esc(d.injury.detail) : ''}</span>` : ''}</div></header>
     ${week}
     <div class="sgroup">${d.season} season</div>
@@ -684,7 +693,7 @@ function sheetView() {
   const f = v.byId[p.faces];
   $sheet.hidden = false;
   $sheet.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="${esc(p.full)} details"><div class="grab"></div>
-    <div class="ptop">${avatar(p, 52, unit)}<div><h2>${esc(p.full)}</h2><span>${esc(p.pos)} · ${esc((unit === 'off' ? v.offTeam : v.defTeam).name)}</span></div>
+    <div class="ptop">${avatar(p, 62, unit)}<div><h2>${esc(p.full)}</h2><span>${esc(p.pos)} · ${esc((unit === 'off' ? v.offTeam : v.defTeam).name)}</span></div>
       <button class="close" data-close aria-label="Close">${ICON.x}</button></div>
     ${p.rating === null ? '<p class="facing">No rating available for this player.</p>' : `<div class="rate"><b>${f1(p.rating)}</b><span>of 10 · ${rword(p.rating)}</span></div>
     <div class="meter"><i style="width:${p.rating * 10}%;background:var(--${rcls(p.rating)})"></i></div>`}
@@ -708,7 +717,12 @@ function render(reset) {
 
 // image load and error events do not bubble, so listen in the capture phase
 document.addEventListener('load', (e) => { if (e.target.matches && e.target.matches('.av img')) e.target.parentNode.classList.add('has-photo'); }, true);
-document.addEventListener('error', (e) => { if (e.target.matches && e.target.matches('.av img')) e.target.remove(); }, true);
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!img.matches || !img.matches('.av img')) return;
+  if (img.dataset.full) { img.src = img.dataset.full; delete img.dataset.full; } // no small copy: use the original
+  else img.remove();
+}, true);
 document.addEventListener('click', (e) => {
   if (e.target === $sheet) { state.sheet = null; sheetView(); return; }
   const t = e.target.closest('[data-tab],#swap,[data-pid],[data-close],[data-retry],[data-lpos],[data-ppos]');
