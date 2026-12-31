@@ -56,6 +56,15 @@ function save(path, body) {
     localStorage.setItem(SAVE_PREFIX + 'keys', JSON.stringify(keys));
   } catch { /* full or blocked: carry on without saving */ }
 }
+// Small preferences (last tab, chosen side per game), with the same care for blocked storage.
+function pref(key) { try { return JSON.parse(localStorage.getItem('mb:pref:' + key)); } catch { return null; } }
+function setPref(key, value) { try { localStorage.setItem('mb:pref:' + key, JSON.stringify(value)); } catch { /* blocked */ } }
+const SIDES_MAX = 50;
+function rememberSide(gid, swapped) {
+  const sides = (pref('sides') || []).filter((g) => g !== gid);
+  if (swapped) sides.unshift(gid);
+  setPref('sides', sides.slice(0, SIDES_MAX));
+}
 const staleText = (e) => `Showing saved data. Could not refresh (${e.message}).`;
 
 /* ---------- skeletons ---------- */
@@ -117,7 +126,11 @@ function route() {
   state.sheet = null; state.refreshing = false; state.staleNote = null; stopLive(); clearTimeout(scoreTimer);
   if (h.startsWith('game/')) {
     const [id, tab] = h.slice(5).split('/');
-    if (state.gid !== id) { state.gid = id; state.tab = 'matchup'; state.swapped = false; }
+    if (state.gid !== id) {
+      state.gid = id;
+      state.tab = TABS.includes(pref('tab')) ? pref('tab') : 'matchup';      // open where the last game was left
+      state.swapped = (pref('sides') || []).includes(id);
+    }
     if (TABS.includes(tab)) state.tab = tab;
     state.view = 'game'; loadMatch(id);
   } else if (h === 'prefs') {
@@ -146,6 +159,17 @@ function scheduleScores() {
   if (state.view !== 'home' || !state.home) return;
   const live = state.home.games.some((g) => g.status === 'live') || Object.values(state.scores).some((x) => x.state === 'in');
   if (live) scoreTimer = setTimeout(() => (document.hidden ? scheduleScores() : loadScores()), 30000);
+}
+
+// Change the game tab: remembered for the next game, kept in the address (replacing, so Back still leaves the game).
+function setTab(tab, focus) {
+  if (!TABS.includes(tab) || state.view !== 'game') return;
+  state.tab = tab;
+  setPref('tab', tab);
+  try { history.replaceState(null, '', `#game/${encodeURIComponent(state.gid)}/${tab}`); } catch { /* sandboxed */ }
+  render(false);
+  if (tab === 'live') loadLive(!!(state.live && state.live.gid === state.gid && state.live.data)); else stopLive();
+  if (focus) { const b = $screen.querySelector(`[role="tab"][data-tab="${tab}"]`); if (b) b.focus(); }
 }
 
 function stopLive() { clearTimeout(liveTimer); liveTimer = null; }
@@ -731,7 +755,7 @@ function gameView() {
       <button class="swap" id="swap" aria-label="Switch sides: show ${esc(v.defTeam.nick)} offense against ${esc(v.offTeam.nick)} defense">${ICON.swap}<span>Switch</span></button>
       <div class="side r"><div><div class="tn ${nameSize(v.defTeam.nick)}">${esc(v.defTeam.nick)}</div><div class="un d">Defense</div></div>${logo(v.defTeam)}</div>
     </div>
-    <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${state.tab === k}">${l}${k === 'live' && g.status === 'live' ? '<i class="dot" title="Game in progress"></i>' : ''}</button>`).join('')}</div>
+    <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${state.tab === k}" tabindex="${state.tab === k ? 0 : -1}">${l}${k === 'live' && g.status === 'live' ? '<i class="dot" title="Game in progress"></i>' : ''}</button>`).join('')}</div>
   </div><div class="gbody">${staleNote()}${body}</div>`;
 }
 
@@ -794,17 +818,14 @@ document.addEventListener('click', (e) => {
   if (e.target === $sheet) { state.sheet = null; sheetView(); return; }
   const t = e.target.closest('[data-tab],#swap,[data-pid],[data-close],[data-retry],[data-lpos],[data-ppos]');
   if (!t) return;
-  if (t.dataset.tab) {
-    state.tab = t.dataset.tab; render(false);
-    if (state.tab === 'live') loadLive(!!(state.live && state.live.gid === state.gid && state.live.data)); else stopLive();
-  }
+  if (t.dataset.tab) setTab(t.dataset.tab);
   else if (t.dataset.lpos) { state.livePos = t.dataset.lpos; render(false); }
   else if (t.dataset.ppos) {
     state.proj.pos = t.dataset.ppos;
     for (const b of $screen.querySelectorAll('[data-ppos]')) b.setAttribute('aria-pressed', b.dataset.ppos === state.proj.pos);
     filterProj();
   }
-  else if (t.id === 'swap') { state.swapped = !state.swapped; render(false); }
+  else if (t.id === 'swap') { state.swapped = !state.swapped; rememberSide(state.gid, state.swapped); render(false); }
   else if (t.dataset.pid) { state.sheet = t.dataset.pid; sheetView(); }
   else if (t.hasAttribute('data-close')) { state.sheet = null; sheetView(); }
   else if (t.hasAttribute('data-retry')) {
@@ -821,7 +842,41 @@ document.addEventListener('change', (e) => {
   else if (e.target.id === 'pweek') { state.proj.week = +e.target.value; loadProj(); }
 });
 document.addEventListener('input', (e) => { if (e.target.id === 'psearch') { state.proj.q = e.target.value; filterProj(); } });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.sheet) { state.sheet = null; sheetView(); } });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.sheet) { state.sheet = null; sheetView(); return; }
+  if (e.target.matches && e.target.matches('[role="tab"][data-tab]')) {       // ARIA tabs: arrows, Home and End
+    const i = TABS.indexOf(state.tab);
+    const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    setTab(TABS[Math.max(0, Math.min(TABS.length - 1, next))], true);
+  }
+});
+
+// Swipe left or right on a game's body to change tabs. A swipe that starts in something that scrolls sideways (a
+// stats table) belongs to that element, and short or mostly vertical moves are ordinary scrolling.
+const SWIPE_MIN = 60;
+let swipeStart = null;
+function scrollsSideways(el, stop) {
+  for (; el && el !== stop; el = el.parentElement) {
+    if (el.scrollWidth > el.clientWidth + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowX)) return true;
+  }
+  return false;
+}
+$screen.addEventListener('touchstart', (e) => {
+  swipeStart = null;
+  const body = state.view === 'game' && e.touches.length === 1 && e.target.closest && e.target.closest('.gbody');
+  if (!body || scrollsSideways(e.target, body)) return;
+  swipeStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+}, { passive: true });
+$screen.addEventListener('touchend', (e) => {
+  if (!swipeStart) return;
+  const t = e.changedTouches[0], dx = t.clientX - swipeStart.x, dy = t.clientY - swipeStart.y;
+  swipeStart = null;
+  if (Math.abs(dx) < SWIPE_MIN || Math.abs(dx) < 1.5 * Math.abs(dy)) return;
+  const i = TABS.indexOf(state.tab) + (dx < 0 ? 1 : -1);
+  if (i >= 0 && i < TABS.length) setTab(TABS[i]);
+}, { passive: true });
 window.addEventListener('hashchange', route);
 // remember where the projections list was, so coming back from a player lands on the same row
 $screen.addEventListener('click', (e) => { if (e.target.closest('.prj-row')) state.proj.scroll = $screen.scrollTop; });
