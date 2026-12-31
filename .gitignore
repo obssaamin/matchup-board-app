@@ -3,3 +3,6 @@ node_modules/
 __pycache__/
 *.pyc
 .vercel/
+test-results/
+playwright-report/
+.pytest_cache/

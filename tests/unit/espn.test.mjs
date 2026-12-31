@@ -4,7 +4,7 @@
 // against a real game to confirm the parser still matches.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSummary, parseStatus, remainingSeconds, pprOf, normName, parseScoreboard } from '../api/_espn.js';
+import { parseSummary, parseStatus, remainingSeconds, pprOf, normName, parseScoreboard } from '../../api/_espn.js';
 
 const athlete = (id, name, stats) => ({ athlete: { id, displayName: name }, stats });
 const fixture = {
