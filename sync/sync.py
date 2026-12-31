@@ -24,6 +24,7 @@ import psycopg2.extras as pgx
 import nflreadpy as nfl
 
 import kdst
+from availability import carried_statuses
 from lineups import pick_lineup
 from projections import Context as ProjContext, project_week, week_state
 from ratings import POS_TO_GRP, WeekModel
@@ -94,6 +95,7 @@ def load_all(season: int) -> dict:
         'ts_hist': get('team stats (2 seasons)', nfl.load_team_stats, seasons=[season - 1, season]),
         'snaps_hist': get('snap counts (2 seasons)', nfl.load_snap_counts, seasons=[season - 1, season]),
         'opportunity': get('expected fantasy points', nfl.load_ff_opportunity, seasons=[season - 1, season]),
+        'rosters_weekly': get('weekly rosters', nfl.load_rosters_weekly, seasons=season),
         'rosters_hist': get('rosters (2 seasons)', nfl.load_rosters, seasons=[season - 1, season]),
         'snaps': get('snap counts', nfl.load_snap_counts, seasons=season),
         'inj': get('injuries', nfl.load_injuries, seasons=season),
@@ -218,6 +220,11 @@ def stat_dict(grp: str, r: dict, team_sacks: float, team_rush: float) -> dict:
                  ff=g('def_fumbles_forced'), snaps=g('defense_snaps'), snap_pct=g('defense_pct') * 100)
     if grp in ('QB', 'RB', 'WR', 'TE'):
         s['ppr'] = g('fantasy_points_ppr')
+        s['snaps'], s['snap_pct'] = g('offense_snaps'), g('offense_pct') * 100
+        s['fl'] = g('sack_fumbles_lost') + g('rushing_fumbles_lost') + g('receiving_fumbles_lost')
+        s['car'], s['rtd'] = g('carries'), g('rushing_tds')
+        if grp != 'QB':
+            s['ay'], s['tgt_pct'] = g('receiving_air_yards'), g('target_share') * 100
     return {k: rd(v) for k, v in s.items()}
 
 
@@ -403,16 +410,26 @@ def build_projections(cur, d: dict, season: int, force: bool) -> dict:
             sel = [g[0] for g in gs if bool(g[3]) == is_final]
             if not sel:
                 continue
-            out = project_week(ctx, season, wk, sched[sched['game_id'].isin(sel)], inj_by_week.get(wk, {}), ratings,
-                               rosters=None if is_final else roster_map, lineup_qb=lineup_qb, state=state, tendency=adj)
+            # A finished week uses that week's roster, so players on injured reserve then are left out. An upcoming
+            # week uses the latest roster, plus last game's Out players until this week's designations are posted.
+            injured = inj_by_week.get(wk, {})
+            if is_final:
+                w = d['rosters_weekly']
+                w = w[w['week'] == wk] if len(w) else w
+                roster = {r.gsis_id: (r.team, r.status) for r in w.itertuples() if isinstance(r.gsis_id, str)} or None
+            else:
+                roster = roster_map
+                injured = {**carried_statuses(inj, sched, wk), **injured}
+            out = project_week(ctx, season, wk, sched[sched['game_id'].isin(sel)], injured, ratings,
+                               rosters=roster, lineup_qb=lineup_qb, state=state, tendency=adj)
             usage.apply(out, season, wk)
             for r in out:
                 rows.append((r['game_id'], r['player_id'], r['team'], r['grp'], round(r['proj_ppr'], 1), round(r['floor_ppr'], 1),
                              round(r['ceil_ppr'], 1), json.dumps(r['proj']), json.dumps(r['drivers']), r['confidence'], r['status']))
             if kd_table is None:
                 continue
-            for r in kdst.project(kd_table, d['ps_hist'], season, wk, sched[sched['game_id'].isin(sel)], inj_by_week.get(wk, {}),
-                                  rosters=None if is_final else roster_map):
+            for r in kdst.project(kd_table, d['ps_hist'], season, wk, sched[sched['game_id'].isin(sel)], injured,
+                                  rosters=roster):
                 rows.append((r['game_id'], r['player_id'], r['team'], r['grp'], round(r['proj_ppr'], 1), round(r['floor_ppr'], 1),
                              round(r['ceil_ppr'], 1), json.dumps(r['proj']), json.dumps(r['drivers']), r['confidence'], r['status']))
     cur.execute('delete from projections where game_id = any(%s)', (ids,))
@@ -469,8 +486,8 @@ def main() -> int:
                      for tm, op, away in ((g.away_team, g.home_team, True), (g.home_team, g.away_team, False))}
             table = kdst.team_table(d['ts_hist'], d['sched_hist'])
             upsert(cur, 'player_games', ['player_id', 'season', 'week', 'team', 'opponent', 'is_away', 'grp', 'stats'],
-                   [(pid, season, wk, tm, op, where.get((wk, tm), (None, None))[1], grp, json.dumps({'ppr': pts}))
-                    for pid, wk, tm, op, grp, pts in kdst.actual_rows(table, d['ps'], season)], ['player_id', 'season', 'week'])
+                   [(pid, season, wk, tm, op, where.get((wk, tm), (None, None))[1], grp, json.dumps(stats))
+                    for pid, wk, tm, op, grp, stats in kdst.actual_rows(table, d['ps'], season)], ['player_id', 'season', 'week'])
         summary['injuries'] = upsert(cur, 'injuries', ['season', 'week', 'player_id', 'team', 'status', 'detail'],
                                      injury_rows(d['inj']), ['season', 'week', 'player_id'])
         log(f'Loaded {summary}')

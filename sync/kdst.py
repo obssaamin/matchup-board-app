@@ -150,16 +150,20 @@ def project(table: pd.DataFrame, ps_hist: pd.DataFrame, season: int, week: int, 
 
 
 def actual_rows(table: pd.DataFrame, ps: pd.DataFrame, season: int) -> list[tuple]:
-    """(player_id, week, team, opponent, grp, points) for every kicker and D/ST game played this season."""
+    """(player_id, week, team, opponent, grp, stats) for every kicker and D/ST game played this season."""
     rows = []
     t = table[table['season'] == season]
     opp = {(r.team, r.week): r.opponent_team for r in t.itertuples()}
     for r in t.itertuples():
-        rows.append((f'DST:{r.team}', int(r.week), r.team, r.opponent_team, 'DST', float(r.dst_pts)))
+        rows.append((f'DST:{r.team}', int(r.week), r.team, r.opponent_team, 'DST',
+                     {'ppr': float(r.dst_pts), 'sck': float(r.sacks), 'to': float(r.takeaways), 'pa': float(r.allowed)}))
     k = ps[(ps['season'] == season) & (ps['season_type'] == 'REG') & (ps['position'] == 'K')].reset_index(drop=True)
     pts = kicker_points(k)
-    for r, fg, pat in zip(k.itertuples(), pts['fg'], pts['pat']):
-        rows.append((r.player_id, int(r.week), r.team, opp.get((r.team, r.week)), 'K', float(fg + pat)))
+    made = {c: _col(k, c) for c in ('fg_made', 'fg_att', 'fg_long', 'pat_made', 'pat_att')}
+    for i, (r, fg, pat) in enumerate(zip(k.itertuples(), pts['fg'], pts['pat'])):
+        rows.append((r.player_id, int(r.week), r.team, opp.get((r.team, r.week)), 'K',
+                     {'ppr': float(fg + pat), 'fgm': float(made['fg_made'].iat[i]), 'fga': float(made['fg_att'].iat[i]),
+                      'long': float(made['fg_long'].iat[i]), 'xpm': float(made['pat_made'].iat[i]), 'xpa': float(made['pat_att'].iat[i])}))
     return rows
 
 
