@@ -49,7 +49,6 @@ def carried_statuses(inj: pd.DataFrame, sched: pd.DataFrame, week: int) -> dict[
                 continue
             out[pid] = 'Questionable'
     return out
-<<<<<<< HEAD
 
 
 ROSTER_OK = {'ACT', 'INA'}
@@ -91,5 +90,3 @@ def lost_spot(inj: pd.DataFrame, sched: pd.DataFrame, week: int, roster: dict,
         if not any((pid, w) in played for w in last_two):
             out.add(pid)
     return out
-=======
->>>>>>> 968774b01a4d4829da76cf0b88747f6281def19d

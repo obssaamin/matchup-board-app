@@ -24,11 +24,7 @@ import psycopg2.extras as pgx
 import nflreadpy as nfl
 
 import kdst
-<<<<<<< HEAD
 from availability import carried_statuses, lost_spot, sidelined
-=======
-from availability import carried_statuses
->>>>>>> 968774b01a4d4829da76cf0b88747f6281def19d
 from lineups import pick_lineup
 from projections import Context as ProjContext, project_week, week_state
 from ratings import POS_TO_GRP, WeekModel
@@ -441,12 +437,9 @@ def build_projections(cur, d: dict, season: int, force: bool) -> dict:
             else:
                 roster = roster_map
                 injured = {**carried_statuses(inj, sched, wk), **injured}
-<<<<<<< HEAD
                 first_string = set().union(*(starters.get(gid, set()) for gid in sel))
                 skill = {pid: v for pid, v in roster_map.items() if pid not in kickers}
                 injured.update(dict.fromkeys(lost_spot(inj, sched, wk, skill, played, first_string), 'Out'))
-=======
->>>>>>> 968774b01a4d4829da76cf0b88747f6281def19d
             out = project_week(ctx, season, wk, sched[sched['game_id'].isin(sel)], injured, ratings,
                                rosters=roster, lineup_qb=lineup_qb, state=state, tendency=adj)
             usage.apply(out, season, wk)
