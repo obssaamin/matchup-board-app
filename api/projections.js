@@ -1,7 +1,7 @@
 import { db, send, params, weekList, latestSeason, STATUS_SQL } from './_db.js';
 
 // GET /api/projections?week=15[&pos=WR][&season=2026]
-// The week's projected PPR leaders across every game, with the matchup and market context behind each number.
+// Every projection for the week (players, kickers and D/ST), with the matchup and market context behind each number.
 export default async function handler(req, res) {
   try {
     const pool = db();
@@ -12,7 +12,7 @@ export default async function handler(req, res) {
     const { weeks, currentWeek } = await weekList(pool, season);
     const week = parseInt(q.get('week') || '0', 10) || currentWeek;
     const pos = (q.get('pos') || '').toUpperCase();
-    const posOk = ['QB', 'RB', 'WR', 'TE'].includes(pos);
+    const posOk = ['QB', 'RB', 'WR', 'TE', 'K', 'DST'].includes(pos);
 
     const rows = (await pool.query(
       `select pr.player_id, pr.team, pr.grp, pr.proj_ppr, pr.floor_ppr, pr.ceil_ppr, pr.drivers, pr.confidence, pr.availability,
@@ -23,8 +23,7 @@ export default async function handler(req, res) {
          left join players p on p.player_id = pr.player_id
          left join player_games pg on pg.player_id = pr.player_id and pg.season = g.season and pg.week = g.week
         where g.season = $1 and g.week = $2 ${posOk ? 'and pr.grp = $3' : ''}
-        order by pr.proj_ppr desc
-        limit 80`, posOk ? [season, week, pos] : [season, week])).rows;
+        order by pr.proj_ppr desc`, posOk ? [season, week, pos] : [season, week])).rows;
 
     send(res, 200, {
       season, week, currentWeek, pos: posOk ? pos : null,

@@ -41,7 +41,7 @@ async function api(path) {
 /* ---------- state ---------- */
 const state = { view: 'home', gid: null, tab: 'matchup', swapped: false, sheet: null,
   home: null, match: null, status: null, loading: false, error: null,
-  scores: {}, live: null, livePos: 'ALL', proj: { data: null, week: null, pos: null, loading: false, error: null } };
+  scores: {}, live: null, livePos: 'ALL', proj: { data: null, week: null, pos: 'ALL', q: '', loading: false, error: null } };
 const $screen = document.getElementById('screen');
 const $sheet = document.getElementById('sheet');
 let token = 0; // ignore responses from navigations that have been replaced
@@ -137,7 +137,6 @@ async function loadProj() {
   try {
     const q = new URLSearchParams();
     if (P.week) q.set('week', P.week);
-    if (P.pos) q.set('pos', P.pos);
     const data = await api('/api/projections' + (q.toString() ? '?' + q : ''));
     if (t !== token) return;
     P.data = data; P.week = data.week;
@@ -351,21 +350,31 @@ function analysisView(v) {
 /* ---- projections ---- */
 const sgn = (n) => (n > 0 ? '+' : n < 0 ? '\u2212' : '') + Math.abs(n).toFixed(1);
 const cap = (x) => String(x || '').replace(/^./, (c) => c.toUpperCase());
+const posName = (g) => (g === 'DST' ? 'D/ST' : g);
 function lineText(grp, l) {
   l = l || {};
   const n = (k) => Math.round((l[k] || 0) * 10) / 10;
+  if (grp === 'K') return `${n('fg_pts')} pts from field goals, ${n('xp')} extra points`;
+  if (grp === 'DST') return `${n('sacks')} sacks, ${n('takeaways')} takeaways, ${n('allowed')} pts allowed (expected)`;
   if (grp === 'QB') return `${R(l.pyd || 0)} pass yds, ${n('ptd')} TD, ${n('int')} INT \u00B7 ${R(l.ryd || 0)} rush yds`;
   if (grp === 'RB') return `${n('car')} car, ${R(l.ryd || 0)} yds, ${n('rtd')} TD \u00B7 ${n('rec')} rec, ${R(l.recyd || 0)} yds`;
   return `${n('tgt')} tgt, ${n('rec')} rec, ${R(l.recyd || 0)} yds, ${n('rectd')} TD`;
 }
+// Every bar in a list shares one scale, rounded up to a whole ten so the axis ends on a label.
+const scaleMax = (players) => Math.ceil(Math.max(30, ...players.map((p) => p.ceil)) / 10) * 10;
 function rangeBar(p, max) {
   const at = (x) => Math.max(0, Math.min(100, (x / max) * 100));
+  // A label slides from left-aligned at 0 to right-aligned at the end, so it never leaves the bar.
+  const mark = (x, text) => `<i style="left:${at(x)}%;transform:translateX(-${at(x)}%)">${text}</i>`;
+  const axis = Array.from({ length: max / 10 + 1 }, (_, i) => `<u style="left:${at(i * 10)}%"></u>${mark(i * 10, i * 10)}`).join('');
   const has = p.actual !== null && p.actual !== undefined;
-  return `<span class="rng" role="img" aria-label="Range ${f1(p.floor)} to ${f1(p.ceil)}, projection ${f1(p.proj)}${has ? ', actual ' + f1(p.actual) : ''}"><i class="band" style="left:${at(p.floor)}%;width:${at(p.ceil) - at(p.floor)}%"></i><i class="tick" style="left:${at(p.proj)}%"></i>${has ? `<i class="act" style="left:${at(p.actual)}%"></i>` : ''}</span>`;
+  return `<span class="rbar"><span class="rlim" aria-hidden="true">${mark(p.floor, f1(p.floor))}${mark(p.ceil, f1(p.ceil))}</span><span class="rng" role="img" aria-label="Range ${f1(p.floor)} to ${f1(p.ceil)}, projection ${f1(p.proj)}${has ? ', actual ' + f1(p.actual) : ''}"><i class="band" style="left:${at(p.floor)}%;width:${at(p.ceil) - at(p.floor)}%"></i><i class="tick" style="left:${at(p.proj)}%"></i>${has ? `<i class="act" style="left:${at(p.actual)}%"></i>` : ''}</span><span class="raxis" aria-hidden="true">${axis}</span></span>`;
 }
 function driverChips(p) {
   const d = p.drivers || {}, c = [];
   const chip = (cls, t) => c.push(`<span class="chip ${cls}">${t}</span>`);
+  if (p.grp === 'K') chip('', `Team implied ${f1(d.implied)} pts`);
+  if (p.grp === 'DST') chip('', `Opponent implied ${f1(d.opp_implied)} pts`);
   if (d.market_pct) chip(d.market_pct > 0 ? 'up' : 'dn', `Betting line ${sgn(d.market_pct)}%`);
   if (d.matchup_pct) chip(d.matchup_pct > 0 ? 'up' : 'dn', `Matchup ${sgn(d.matchup_pct)}%${d.rating !== null && d.rating !== undefined ? ' (' + f1(d.rating) + ')' : ''}`);
   if (p.grp !== 'QB' && d.tgt_share >= 0.05) chip('', `${R(d.tgt_share * 100)}% of targets`);
@@ -388,11 +397,13 @@ function marketCard(g) {
     ${wx.length ? `<div class="chips">${wx.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}</div>`;
 }
 function projTeamBlock(team, list, max) {
-  const rows = list.slice(0, 10).map((p) => {
+  const kd = (p) => p.grp === 'K' || p.grp === 'DST';
+  const shown = [...list.filter((p) => !kd(p)).slice(0, 10), ...list.filter((p) => p.grp === 'K'), ...list.filter((p) => p.grp === 'DST')];
+  const rows = shown.map((p) => {
     const has = p.actual !== null && p.actual !== undefined;
     const right = has ? `<b>${f1(p.actual)}</b><span>proj ${f1(p.proj)}</span>` : `<b>${f1(p.proj)}</b><span>${f1(p.floor)}\u2013${f1(p.ceil)}</span>`;
     const r = p.drivers && p.drivers.rating !== undefined ? p.drivers.rating : null;
-    return `<details class="srow prj"><summary>${avatar({ name: p.name, injury: p.injury }, 34, 'off')}<div class="who"><b>${esc(p.name)}</b><span>${esc(p.grp)}${p.availability ? ' \u00B7 ' + esc(cap(p.availability)) : ''}</span></div>${rating(r)}<div class="pj${has ? ' fin' : ''}">${right}</div><span class="chev">${ICON.chev}</span></summary>
+    return `<details class="srow prj"><summary>${avatar({ name: p.name, injury: p.injury }, 34, 'off')}<div class="who"><b>${esc(p.name)}</b><span>${esc(posName(p.grp))}${p.availability ? ' \u00B7 ' + esc(cap(p.availability)) : ''}</span></div>${rating(r)}<div class="pj${has ? ' fin' : ''}">${right}</div><span class="chev">${ICON.chev}</span></summary>
       <div class="pbody">${rangeBar(p, max)}<p class="pline">${esc(lineText(p.grp, p.line))}</p><div class="chips">${driverChips(p)}</div></div></details>`;
   }).join('');
   return `<div class="sgroup">${esc(team.nick)}</div>${rows || '<div class="empty">No projections for this team.</div>'}`;
@@ -401,12 +412,12 @@ function projTab(m, v) {
   const g = v.g, P = m.projections || {};
   const lists = [P[g.away.abbr] || [], P[g.home.abbr] || []];
   if (!lists[0].length && !lists[1].length) return marketCard(g) + stateBox('No projections yet', 'Projections appear once a lineup is published.');
-  const max = Math.max(30, ...lists.flat().map((p) => p.ceil));
+  const max = scaleMax(lists.flat());
   const final = g.status === 'final';
   return `${marketCard(g)}
-    <p class="empty" style="padding:2px 4px 0">PPR points per player. Tap a name to see what moved the number. The bar shows a likely range${final ? ' and the actual result (dot)' : ''}.</p>
+    <p class="empty" style="padding:2px 4px 0">PPR points per player (standard scoring for K and D/ST). Tap a name to see what moved the number. The bar shows a likely range, with its low and high above it, on a points scale${final ? ', plus the actual result (dot)' : ''}.</p>
     ${projTeamBlock(g.away, lists[0], max)}${projTeamBlock(g.home, lists[1], max)}
-    <p class="empty">Projections combine recent usage, player efficiency, the betting line and the 0 to 10 matchup rating. Injury report status is applied as of the last data sync.</p>`;
+    <p class="empty">Projections combine recent usage, player efficiency, the betting line, the 0 to 10 matchup rating, recent boom/bust history and RB/WR usage trends. Injury report status is applied as of the last data sync.</p>`;
 }
 
 /* ---- live fantasy stats ---- */
@@ -447,25 +458,42 @@ function liveView(v) {
 }
 
 /* ---- projections hub ---- */
+const PROJ_POS = ['ALL', 'QB', 'RB', 'WR', 'TE', 'K', 'DST'];
+const PROJ_TOP = 80;
+const plain = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/-/g, ' ').replace(/[^a-z0-9 ]/g, '');
+// Shows the rows that match the position and the search box without redrawing, so the box keeps focus.
+function filterProj() {
+  const P = state.proj, words = plain(P.q).split(' ').filter(Boolean);
+  let n = 0;
+  for (const row of $screen.querySelectorAll('.prj-row')) {
+    let ok = (P.pos === 'ALL' || row.dataset.pos === P.pos) && words.every((w) => ` ${row.dataset.q}`.includes(` ${w}`));
+    if (ok) { n += 1; row.querySelector('.rk').textContent = row.dataset.rank && !words.length && P.pos === 'ALL' ? row.dataset.rank : n; }
+    if (ok && !words.length && n > PROJ_TOP) ok = false;
+    row.hidden = !ok;
+  }
+  const none = document.getElementById('pnone');
+  if (none) none.hidden = n > 0 || P.loading;
+}
 function projView() {
   const P = state.proj, d = P.data;
   if (P.error && !d) return stateBox('Could not load projections', P.error, 'proj');
   if (!d) return loadingBox('Loading projections\u2026');
   const cur = d.weeks.find((w) => w.week === d.week);
   const opts = d.weeks.map((w) => `<option value="${w.week}"${w.week === d.week ? ' selected' : ''}>${esc(weekLabel(w))}${w.week === d.currentWeek ? ' \u00B7 This week' : ''}</option>`).join('');
-  const chips = `<div class="chips pos">${LIVE_POS.map((x) => `<button data-ppos="${x}" aria-pressed="${(P.pos || 'ALL') === x}">${x === 'ALL' ? 'All' : x}</button>`).join('')}</div>`;
-  const max = Math.max(30, ...d.players.map((p) => p.ceil));
+  const search = `<input id="psearch" class="search" type="search" placeholder="Search player or team" aria-label="Search player or team" autocomplete="off" value="${esc(P.q)}">`;
+  const chips = `${search}<div class="chips pos">${PROJ_POS.map((x) => `<button data-ppos="${x}" aria-pressed="${P.pos === x}">${x === 'ALL' ? 'All' : posName(x)}</button>`).join('')}</div>`;
+  const max = scaleMax(d.players);
   const rows = d.players.map((p, i) => {
     const has = p.actual !== null && p.actual !== undefined;
-    return `<a class="prj-row" href="#game/${encodeURIComponent(p.game)}/proj"><span class="rk">${i + 1}</span>
-      <div class="who"><b>${esc(p.name)}</b><span>${esc(p.team)} \u00B7 ${esc(p.grp)} \u00B7 ${p.away ? '@' : 'vs'} ${esc(p.opp)}${p.availability ? ' \u00B7 ' + esc(cap(p.availability)) : ''}</span>${rangeBar({ floor: p.floor, ceil: p.ceil, proj: p.proj, actual: p.actual }, max)}</div>
+    return `<a class="prj-row" data-pos="${esc(p.grp)}" data-q="${esc(plain(`${p.name} ${p.team}`))}" data-rank="${i + 1}" href="#game/${encodeURIComponent(p.game)}/proj"><span class="rk">${i + 1}</span>
+      <div class="who"><b>${esc(p.name)}</b><span>${esc(p.team)} \u00B7 ${esc(posName(p.grp))} \u00B7 ${p.away ? '@' : 'vs'} ${esc(p.opp)}${p.availability ? ' \u00B7 ' + esc(cap(p.availability)) : ''}</span>${rangeBar({ floor: p.floor, ceil: p.ceil, proj: p.proj, actual: p.actual }, max)}</div>
       ${rating(p.rating)}<div class="pj${has ? ' fin' : ''}">${has ? `<b>${f1(p.actual)}</b><span>proj ${f1(p.proj)}</span>` : `<b>${f1(p.proj)}</b><span>${dfmt(p.kickoff, { weekday: 'short' })} ${tfmt(p.kickoff)}</span>`}</div></a>`;
   }).join('');
   return `<div class="hhead"><div><h1>Projections</h1><p>${cur ? esc(weekLabel(cur)) : ''} \u00B7 Full PPR</p></div>
     <label class="weeksel"><select id="pweek" aria-label="Select week">${opts}</select>${ICON.down}</label></div>${chips}
     ${P.loading ? loadingBox('Loading\u2026') : ''}${P.error ? `<p class="warn">${esc(P.error)}</p>` : ''}
-    ${rows || (P.loading ? '' : '<div class="empty">No projections for this week yet.</div>')}
-    <p class="empty">Top 80 by projected points. The colored badge is the 0 to 10 matchup rating (10 is hardest). Each projection combines recent usage, player efficiency, the betting line and that rating.</p>`;
+    ${rows}<div class="empty" id="pnone" hidden>${d.players.length ? 'No player or team matches.' : 'No projections for this week yet.'}</div>
+    <p class="empty">Top 80 by projected points; search to find anyone else. The colored badge is the 0 to 10 matchup rating (10 is hardest). Each projection combines recent usage, player efficiency, the betting line, that rating, recent boom/bust history and (RB, WR) usage trends. Kickers and D/ST use the betting line and recent team form.</p>`;
 }
 
 const nameSize = (s) => (s.length >= 10 ? 'xxxl' : s.length >= 9 ? 'xxl' : s.length >= 7 ? 'xl' : '');
@@ -535,6 +563,7 @@ function render(reset) {
     if (k === here) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
   if (reset) $screen.scrollTop = 0;
+  if (state.view === 'proj') filterProj();
   sheetView();
 }
 
@@ -547,7 +576,11 @@ document.addEventListener('click', (e) => {
     if (state.tab === 'live') loadLive(!!(state.live && state.live.gid === state.gid && state.live.data)); else stopLive();
   }
   else if (t.dataset.lpos) { state.livePos = t.dataset.lpos; render(false); }
-  else if (t.dataset.ppos) { state.proj.pos = t.dataset.ppos === 'ALL' ? null : t.dataset.ppos; loadProj(); }
+  else if (t.dataset.ppos) {
+    state.proj.pos = t.dataset.ppos;
+    for (const b of $screen.querySelectorAll('[data-ppos]')) b.setAttribute('aria-pressed', b.dataset.ppos === state.proj.pos);
+    filterProj();
+  }
   else if (t.id === 'swap') { state.swapped = !state.swapped; render(false); }
   else if (t.dataset.pid) { state.sheet = t.dataset.pid; sheetView(); }
   else if (t.hasAttribute('data-close')) { state.sheet = null; sheetView(); }
@@ -563,6 +596,7 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'week') loadHome(+e.target.value);
   else if (e.target.id === 'pweek') { state.proj.week = +e.target.value; loadProj(); }
 });
+document.addEventListener('input', (e) => { if (e.target.id === 'psearch') { state.proj.q = e.target.value; filterProj(); } });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.sheet) { state.sheet = null; sheetView(); } });
 window.addEventListener('hashchange', route);
 loadStatus();

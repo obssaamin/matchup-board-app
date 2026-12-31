@@ -259,7 +259,7 @@ table.st{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;f
 .prj-row .rk{flex:none;width:22px;text-align:center;color:var(--muted);font-weight:700;font-variant-numeric:tabular-nums;font-size:12px}
 .prj-row .who{flex:1;min-width:0}
 .prj-row .who b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.prj-row .who>span:not(.rng){display:block;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prj-row .who>span:not(.rbar){display:block;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 .hhead>div{min-width:0}
 
@@ -325,6 +325,22 @@ h1,h2,h3{font-weight:700}
 .pace{background:#2B322C}
 .meter{background:#2B322C}
 .scale span.bar{border-radius:0;height:8px}
+
+/* range bar labels: low and high above the bar, points scale with tick marks below */
+.rbar{display:block;margin-top:6px}
+.rbar .rng{margin-top:2px}
+.rlim,.raxis{position:relative;display:block;height:14px;font-size:10px;line-height:14px;font-variant-numeric:tabular-nums}
+.rlim{color:var(--accent);font-weight:700}
+.raxis{margin-top:3px;height:17px;color:var(--muted)}
+.rlim i,.raxis i{position:absolute;top:0;font-style:normal;white-space:nowrap}
+.raxis i{padding-top:3px}
+.raxis u{position:absolute;top:0;width:1px;height:4px;margin-left:-.5px;background:var(--muted);text-decoration:none}
+
+/* projections search (16px text stops iOS zooming in on focus) */
+.search{display:block;width:100%;min-height:44px;margin:0 0 8px;padding:0 12px;background:transparent;border:1px solid var(--line);color:var(--fg);font:inherit;font-size:16px}
+.search:focus{border-color:var(--accent)}
+.prj-row[hidden],#pnone[hidden]{display:none}
+#screen:has(>.prj-row)>.search{grid-column:1/-1}
 
 /* sheet */
 .panel{border-radius:0;background:var(--bg);border-color:var(--line)}

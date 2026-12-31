@@ -1,6 +1,6 @@
 """Pre-game PPR projections for quarterbacks, running backs, wide receivers and tight ends.
 
-A projection is a stat line (passing, rushing and receiving) turned into PPR points, built in four steps:
+A projection is a stat line (passing, rushing and receiving) turned into PPR points, built in five steps:
 
   1. Team volume    How many dropbacks and rushes the team is expected to run. Starts from the team's recent
                     pace and pass rate, then the betting market moves the pass/run split (favorites run more,
@@ -11,6 +11,8 @@ A projection is a stat line (passing, rushing and receiving) turned into PPR poi
                     rates, and so on). Small samples are pulled toward the league average for the position.
   4. Context        Touchdowns scale with the team's implied points from the betting market. Yardage efficiency
                     moves a little with the player's matchup rating (0 to 10, 10 is hardest).
+  5. Tendency       A small shift for players who have lately been beating or missing their projection
+                    (see tendency.py). It changes the points, not the stat line.
 
 Every projection is computed twice more with the market and matchup switched off, so the app can show how much
 each one moved the number. Only games before the target week are used, so a past game shows its pre-game projection.
@@ -314,7 +316,8 @@ def _line(grp: str, vol: dict, sh: dict, rt: dict, m_yd: float, m_td: float, ava
 
 def project_week(ctx: Context, season: int, week: int, games: pd.DataFrame, injuries: dict[str, str],
                  ratings: dict, rosters: dict[str, tuple[str, str]] | None = None, lineup_qb: dict[str, str] | None = None,
-                 market: bool = True, matchup: bool = True, state: WeekState | None = None) -> list[dict]:
+                 market: bool = True, matchup: bool = True, state: WeekState | None = None,
+                 tendency: dict[str, float] | None = None) -> list[dict]:
     """Project every game in `games` for one week.
 
     games      rows with game_id, home_team, away_team, spread_line, total_line
@@ -322,6 +325,7 @@ def project_week(ctx: Context, season: int, week: int, games: pd.DataFrame, inju
     ratings    (game_id, player_id) -> matchup rating, and (game_id, team, grp) -> average rating for that group
     rosters    optional player_id -> (team, status). When given, only ACT players on the team are projected.
     lineup_qb  optional game_id/team -> starting quarterback id from the depth chart
+    tendency   optional player_id -> points to add for boom/bust history (see tendency.py)
     """
     ws = state or week_state(ctx, season, week)
     P = ws.players
@@ -390,6 +394,8 @@ def project_week(ctx: Context, season: int, week: int, games: pd.DataFrame, inju
                 proj = ppr_points(line)
                 if proj < MIN_PROJECTION:
                     continue
+                pre_tendency = proj
+                proj = max(0.0, proj + (tendency or {}).get(pid, 0.0) * avail)
                 sd = SD_SCALE.get(grp, 2.5) * math.sqrt(proj + 2.0)
                 row = i['row']
                 recent = int(row['recent_apps']) if row is not None else 0
@@ -403,12 +409,13 @@ def project_week(ctx: Context, season: int, week: int, games: pd.DataFrame, inju
                     'drivers': {
                         'base': round(neutral, 2),
                         'market_pct': round(100 * (ppr_mkt / neutral - 1), 1) if neutral > 0 and market and has_mkt else 0.0,
-                        'matchup_pct': round(100 * (proj / ppr_mkt - 1), 1) if ppr_mkt > 0 and matchup and rating is not None else 0.0,
+                        'matchup_pct': round(100 * (pre_tendency / ppr_mkt - 1), 1) if ppr_mkt > 0 and matchup and rating is not None else 0.0,
                         'rating': None if rating is None else round(float(rating), 1),
                         'implied': None if implied is None else round(implied, 1),
                         'pass_rate': round(vols['market' if market else 'neutral']['pass_rate'], 3),
                         'tgt_share': round(i['tgt'], 3) if grp != 'QB' else None,
                         'car_share': round(i['car'], 3), 'recent_games': recent,
+                        'tendency_pts': round(proj - pre_tendency, 2),
                     },
                 })
     # keep the most relevant players per team
