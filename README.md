@@ -23,7 +23,7 @@ nflverse  ──(GitHub Action, Python)──▶  Neon Postgres  ◀──(Verce
 | `sync/` | Python job: downloads nflverse data, picks lineups, computes ratings and projections, upserts into Postgres. `backtest.py` checks the projections against real results. |
 | `.github/workflows/sync.yml` | Runs the sync nightly and several times on Sundays. |
 | `api/` | Read-only endpoints: `games`, `match`, `projections`, `status`, plus `live` and `scores`, which read ESPN's live feed (`_espn.js` holds the parser). |
-| `tests/` | Parser tests: `npm test`. |
+| `tests/`, `sync/tests/` | Unit, integration, API, end-to-end, security and deployment tests. See [TESTING.md](TESTING.md). |
 | `public/` | The app (plain HTML, CSS and JS, no build step). |
 | `dev-server.mjs` | Local server that serves `public/` and runs `api/` without the Vercel CLI. |
 
@@ -52,7 +52,7 @@ npm install
 pip install -r sync/requirements.txt
 npm run sync                  # loads the current season
 npm run dev                   # http://localhost:3000
-npm test                      # live-feed parser tests
+npm test                      # fast unit tests (see TESTING.md for the full suite)
 npm run backtest -- --season 2026    # how accurate are the projections? (needs the sync to have run)
 npm run check:live            # confirms the live feed still parses, against a real game (run this on game day)
 ```

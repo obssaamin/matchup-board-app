@@ -1,0 +1,36 @@
+name: Deployment check
+
+# Vercel reports each finished deployment to GitHub. This runs the smoke script and the browser smoke test
+# against that deployment's URL. It can also be run by hand against any URL.
+on:
+  deployment_status:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'Base URL to check (e.g. https://your-app.vercel.app)'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.event_name == 'workflow_dispatch' || github.event.deployment_status.state == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TARGET: ${{ inputs.url || github.event.deployment_status.target_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: API smoke test
+        run: npm run smoke -- "$TARGET"
+      - run: npx playwright install --with-deps chromium
+      - name: Browser smoke test
+        run: npx playwright test smoke
+        env:
+          E2E_BASE_URL: ${{ env.TARGET }}
