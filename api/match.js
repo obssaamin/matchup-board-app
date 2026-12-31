@@ -19,7 +19,7 @@ export default async function handler(req, res) {
 
     const lineup = (await pool.query(
       `select l.team, l.side, l.pos_abb, l.pos_slot, l.grp, l.formation, l.sort_order, l.starter, l.player_id,
-              coalesce(p.full_name, l.player_id) as full_name, coalesce(p.last_name, l.player_id) as last_name,
+              coalesce(p.full_name, l.player_id) as full_name, coalesce(p.last_name, l.player_id) as last_name, to_jsonb(p)->>'headshot_url' as photo,
               r.rating, r.faces_player_id
          from lineups l
          left join players p on p.player_id = l.player_id
@@ -29,7 +29,7 @@ export default async function handler(req, res) {
     // Projections for the fantasy positions, with the real PPR once the game is over.
     const projRows = (await pool.query(
       `select pr.player_id, pr.team, pr.grp, pr.proj_ppr, pr.floor_ppr, pr.ceil_ppr, pr.proj, pr.drivers, pr.confidence, pr.availability,
-              coalesce(p.full_name, pr.player_id) as full_name, coalesce(p.last_name, pr.player_id) as last_name,
+              coalesce(p.full_name, pr.player_id) as full_name, coalesce(p.last_name, pr.player_id) as last_name, to_jsonb(p)->>'headshot_url' as photo,
               pg.stats->>'ppr' as actual_ppr
          from projections pr
          left join players p on p.player_id = pr.player_id
@@ -44,11 +44,11 @@ export default async function handler(req, res) {
     for (const t of [g.away_team, g.home_team]) {
       let k = projRows.find((r) => r.team === t && r.grp === 'K');
       k ||= (await pool.query(
-        `select pg.player_id, coalesce(p.full_name, pg.player_id) as full_name, coalesce(p.last_name, pg.player_id) as last_name
+        `select pg.player_id, coalesce(p.full_name, pg.player_id) as full_name, coalesce(p.last_name, pg.player_id) as last_name, to_jsonb(p)->>'headshot_url' as photo
            from player_games pg left join players p on p.player_id = pg.player_id
           where pg.season = $1 and pg.week < $2 and pg.team = $3 and pg.grp = 'K'
           order by pg.week desc limit 1`, [g.season, g.week, t])).rows[0];
-      if (k) special.push({ team: t, grp: 'K', id: k.player_id, name: k.last_name, full: k.full_name });
+      if (k) special.push({ team: t, grp: 'K', id: k.player_id, name: k.last_name, full: k.full_name, photo: k.photo });
       special.push({ team: t, grp: 'DST', id: `DST:${t}`, name: `${t} D/ST`, full: `${t} D/ST` });
     }
     const historyIds = [...lineup.map((r) => r.player_id), ...special.map((s) => s.id)];
@@ -81,7 +81,7 @@ export default async function handler(req, res) {
       if (!t) continue;
       if (r.side === 'def' && r.starter) t.formation = r.formation;
       t[r.side].push({
-        id: r.player_id, name: r.last_name, full: r.full_name, pos: r.pos_abb, grp: r.grp, slot: r.pos_slot,
+        id: r.player_id, name: r.last_name, full: r.full_name, photo: r.photo, pos: r.pos_abb, grp: r.grp, slot: r.pos_slot,
         order: r.sort_order, starter: r.starter, rating: r.rating === null ? null : Number(r.rating),
         faces: r.faces_player_id, injury: injury[r.player_id] || null, games: recent[r.player_id] || [],
       });
@@ -97,7 +97,7 @@ export default async function handler(req, res) {
     for (const r of projRows) {
       if (!projections[r.team]) continue;
       projections[r.team].push({
-        id: r.player_id, name: r.last_name, full: r.full_name, grp: r.grp, team: r.team,
+        id: r.player_id, name: r.last_name, full: r.full_name, photo: r.photo, grp: r.grp, team: r.team,
         proj: Number(r.proj_ppr), floor: Number(r.floor_ppr), ceil: Number(r.ceil_ppr), line: r.proj, drivers: r.drivers,
         confidence: r.confidence, availability: r.availability, injury: injury[r.player_id] || null,
         actual: final && loaded[r.team] ? Number(r.actual_ppr ?? 0) : null,

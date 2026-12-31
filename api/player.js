@@ -10,7 +10,7 @@ export default async function handler(req, res) {
     if (!id) return send(res, 400, { error: 'id is required' });
     const season = await latestSeason(pool);
     const player = (await pool.query(
-      `select p.player_id, p.full_name, p.position, p.team, p.jersey_number,
+      `select p.player_id, p.full_name, p.position, p.team, p.jersey_number, to_jsonb(p)->>'headshot_url' as photo,
               t.abbr as t_abbr, t.name as t_name, t.nick as t_nick, t.color as t_color
          from players p left join teams t on t.abbr = p.team where p.player_id = $1`, [id])).rows[0];
     if (!player) return send(res, 404, { error: 'player not found' });
@@ -42,7 +42,7 @@ export default async function handler(req, res) {
       season, week,
       player: {
         id: player.player_id, name: player.full_name, pos: player.position, grp: games[0]?.grp || next?.grp || player.position,
-        number: player.jersey_number, team: player.t_abbr ? team(player, 't') : null,
+        number: player.jersey_number, photo: player.photo, team: player.t_abbr ? team(player, 't') : null,
       },
       injury: injuries,
       next: next ? {

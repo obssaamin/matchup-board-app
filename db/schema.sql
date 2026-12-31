@@ -114,6 +114,7 @@ alter table games add column if not exists roof           text;
 alter table games add column if not exists temp           int;
 alter table games add column if not exists wind           int;
 alter table players add column if not exists espn_id      text;
+alter table players add column if not exists headshot_url text;   -- nflverse roster photo link (NFL.com / ESPN)
 create index if not exists players_espn_idx on players (espn_id);
 
 -- Pre-game PPR projection for each fantasy-relevant player (QB, RB, WR, TE).

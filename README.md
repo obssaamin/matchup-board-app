@@ -179,7 +179,8 @@ Change them and run the sync with `--force`.
 
 ## Not included
 
-- Player photos. nflverse links to NFL-owned headshots, so they are left out. Avatars show initials.
+- Licensed player photos. Avatars link to the NFL-owned headshots listed in nflverse's rosters (initials when there is none),
+  for personal test use only. Remove them or switch to a licensed source before sharing the app or making money from it.
 - Settings. The page is a placeholder.
 - Individual defensive players in fantasy projections, live scoring for kickers and D/ST, and league-specific scoring.
 - Notifications. Live data only updates while the app is open.

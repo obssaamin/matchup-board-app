@@ -246,15 +246,17 @@ function defenseRows(def, form) {
 }
 
 const side = (p) => (p.unit === 'off' ? 'off' : 'def');
+// A player's photo sits over his initials, which stay visible if there is no photo or it fails to load.
+const face = (p) => (p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '');
 function avatar(p, size, unit) {
   const ini = p.name.replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase();
   const u = unit === 'off' ? 'off' : 'def';
-  return `<span class="av" style="${size ? `--av:${size}px;` : ''}--ring:var(--${u});--glow:transparent">${esc(ini)}${p.injury ? `<i class="inj ${esc(p.injury.status.toLowerCase())}" title="${esc(p.injury.status)}"></i>` : ''}</span>`;
+  return `<span class="av" style="${size ? `--av:${size}px;` : ''}--ring:var(--${u});--glow:transparent">${esc(ini)}${face(p)}${p.injury ? `<i class="inj ${esc(p.injury.status.toLowerCase())}" title="${esc(p.injury.status)}"></i>` : ''}</span>`;
 }
 function playerBtn(p, unit) {
   const ini = p.name.replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase();
   return `<button class="pl ${unit}" data-pid="${esc(p.id)}" aria-label="${esc(p.name)}, ${esc(p.pos)}, matchup rating ${p.rating === null ? 'not available' : f1(p.rating)}">
-    <span class="av">${esc(ini)}${p.injury ? `<i class="inj ${esc(p.injury.status.toLowerCase())}"></i>` : ''}</span>
+    <span class="av">${esc(ini)}${face(p)}${p.injury ? `<i class="inj ${esc(p.injury.status.toLowerCase())}"></i>` : ''}</span>
     <span class="nm">${esc(p.name)}</span><span class="ps">${esc(p.pos)}</span>${pill(p.rating)}</button>`;
 }
 
@@ -390,7 +392,7 @@ function analysisView(v) {
     d: { name: dl.length === 3 ? 'Front three' : 'Front four', pos: 'DL', rating: avg(rated(dl).map((p) => p.rating)), group: true } });
   const sideEl = (p, unit) => {
     const ini = p.group ? p.pos : p.name.replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase();
-    return `<div class="pl ${unit}"><span class="av">${esc(ini)}</span><span class="nm">${esc(p.name)}</span><span class="ps">${esc(p.pos)}</span>${pill(p.rating)}</div>`;
+    return `<div class="pl ${unit}"><span class="av">${esc(ini)}${face(p)}</span><span class="nm">${esc(p.name)}</span><span class="ps">${esc(p.pos)}</span>${pill(p.rating)}</div>`;
   };
   const pr = pairs.map((x) => {
     const vd = rcls(x.o.rating);
@@ -464,7 +466,7 @@ function projTeamBlock(team, list, max) {
     const has = p.actual !== null && p.actual !== undefined;
     const right = has ? `<b class="${grade(p.grp, 'ppr', p.actual)}">${f1(p.actual)}</b><span>proj ${f1(p.proj)}</span>` : `<b>${f1(p.proj)}</b><span>${f1(p.floor)}\u2013${f1(p.ceil)}</span>`;
     const r = p.drivers && p.drivers.rating !== undefined ? p.drivers.rating : null;
-    return `<details class="srow prj"><summary>${avatar({ name: p.name, injury: p.injury }, 34, 'off')}<div class="who"><b>${esc(p.name)}</b><span>${esc(posName(p.grp))}${p.availability ? ' \u00B7 ' + esc(cap(p.availability)) : ''}</span></div>${rating(r)}<div class="pj${has ? ' fin' : ''}">${right}</div><span class="chev">${ICON.chev}</span></summary>
+    return `<details class="srow prj"><summary>${avatar({ name: p.name, injury: p.injury, photo: p.photo }, 34, 'off')}<div class="who"><b>${esc(p.name)}</b><span>${esc(posName(p.grp))}${p.availability ? ' \u00B7 ' + esc(cap(p.availability)) : ''}</span></div>${rating(r)}<div class="pj${has ? ' fin' : ''}">${right}</div><span class="chev">${ICON.chev}</span></summary>
       <div class="pbody">${rangeBar(p, max)}<p class="pline">${esc(lineText(p.grp, p.line))}</p><div class="chips">${driverChips(p)}</div></div></details>`;
   }).join('');
   return `<div class="sgroup">${esc(team.nick)}</div>${rows || '<div class="empty">No projections for this team.</div>'}`;
@@ -586,7 +588,7 @@ function playerView() {
     : '<div class="empty">No games played this season.</div>';
 
   return `${back}
-    <header class="phead">${p.team ? logo(p.team) : ''}<div><h1>${esc(p.name)}</h1><p>${esc(posName(p.grp))}${p.number !== null && p.number !== undefined ? ' \u00B7 #' + p.number : ''}${p.team ? ' \u00B7 ' + esc(p.team.name) : ''}</p>
+    <header class="phead">${p.photo ? avatar(p, 64, 'off') : ''}${p.team ? logo(p.team) : ''}<div><h1>${esc(p.name)}</h1><p>${esc(posName(p.grp))}${p.number !== null && p.number !== undefined ? ' \u00B7 #' + p.number : ''}${p.team ? ' \u00B7 ' + esc(p.team.name) : ''}</p>
       ${d.injury && d.injury.week >= d.week - 1 ? `<span class="chip dn">${esc(d.injury.status)} \u00B7 Week ${d.injury.week}${d.injury.detail ? ' \u00B7 ' + esc(d.injury.detail) : ''}</span>` : ''}</div></header>
     ${week}
     <div class="sgroup">${d.season} season</div>
@@ -704,6 +706,9 @@ function render(reset) {
   sheetView();
 }
 
+// image load and error events do not bubble, so listen in the capture phase
+document.addEventListener('load', (e) => { if (e.target.matches && e.target.matches('.av img')) e.target.parentNode.classList.add('has-photo'); }, true);
+document.addEventListener('error', (e) => { if (e.target.matches && e.target.matches('.av img')) e.target.remove(); }, true);
 document.addEventListener('click', (e) => {
   if (e.target === $sheet) { state.sheet = null; sheetView(); return; }
   const t = e.target.closest('[data-tab],#swap,[data-pid],[data-close],[data-retry],[data-lpos],[data-ppos]');

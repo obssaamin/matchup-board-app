@@ -156,6 +156,13 @@ def split_name(full) -> str:
     return parts[-1] if parts else (full or '?')
 
 
+def photo_url(v) -> str | None:
+    """The roster feed's headshot link. Some NFL.com links carry a placeholder where the image settings go."""
+    if not isinstance(v, str) or not v.startswith('http'):
+        return None
+    return v.replace('{formatInstructions}', 'f_auto,q_auto').replace('http://', 'https://', 1)
+
+
 def player_rows(d: dict) -> list[tuple]:
     people: dict[str, dict] = {}
 
@@ -187,13 +194,13 @@ def player_rows(d: dict) -> list[tuple]:
                 jersey = clean(r.jersey_number)
                 put(r.gsis_id, {'full': r.full_name, 'last': clean(r.last_name) or split_name(r.full_name),
                                 'pos': r.position, 'team': r.team, 'jersey': None if jersey is None else int(jersey),
-                                'espn': espn_of(r.espn_id)})
+                                'espn': espn_of(r.espn_id), 'photo': photo_url(getattr(r, 'headshot_url', None))})
     # depth chart players without a gsis id (rare) get an espn key
     for r in d['depth'].itertuples() if len(d['depth']) else []:
         if not (isinstance(r.gsis_id, str) and r.gsis_id) and isinstance(r.espn_id, str) and r.espn_id and isinstance(r.player_name, str):
             people.setdefault('espn:' + r.espn_id, {'full': r.player_name, 'last': split_name(r.player_name), 'pos': r.pos_abb,
                                                     'team': r.team, 'jersey': None, 'espn': r.espn_id})
-    return [(pid, p['full'], p['last'], p['pos'], p['team'], p['jersey'], p.get('espn')) for pid, p in people.items()]
+    return [(pid, p['full'], p['last'], p['pos'], p['team'], p['jersey'], p.get('espn'), p.get('photo')) for pid, p in people.items()]
 
 
 def stat_dict(grp: str, r: dict, team_sacks: float, team_rush: float) -> dict:
@@ -496,7 +503,7 @@ def main() -> int:
                                   team_rows(d['teams'], d['sched']), ['abbr'])
         summary['games'] = upsert(cur, 'games', GAME_COLS,
                                   game_rows(d['sched']), ['game_id'])
-        summary['players'] = upsert(cur, 'players', ['player_id', 'full_name', 'last_name', 'position', 'team', 'jersey_number', 'espn_id'],
+        summary['players'] = upsert(cur, 'players', ['player_id', 'full_name', 'last_name', 'position', 'team', 'jersey_number', 'espn_id', 'headshot_url'],
                                     player_rows(d), ['player_id'])
         summary['player_games'] = upsert(cur, 'player_games', ['player_id', 'season', 'week', 'team', 'opponent', 'is_away', 'grp', 'stats'],
                                          player_game_rows(d, season), ['player_id', 'season', 'week'])
