@@ -433,6 +433,10 @@ h1,h2,h3{font-weight:700}
   .back:hover,.swap:hover,.close:hover{border-color:var(--accent)}
 }
 
+/* wide stat tables scroll sideways; the game column stays put */
+.tw{-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+.st th:first-child,.st td:first-child{position:sticky;left:0;z-index:1;background:var(--bg);padding-right:10px}
+
 /* stat colors for results that already happened (yellow is kept apart from the amber accent) */
 .g-good{color:var(--easy)!important}
 .g-ok{color:#FFE853!important}

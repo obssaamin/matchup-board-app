@@ -24,6 +24,7 @@ import psycopg2.extras as pgx
 import nflreadpy as nfl
 
 import kdst
+from env import load_env
 from availability import carried_statuses, lost_spot, sidelined
 from lineups import pick_lineup
 from projections import Context as ProjContext, project_week, week_state
@@ -460,6 +461,7 @@ def build_projections(cur, d: dict, season: int, force: bool) -> dict:
 
 # ------------------------------------------------------------------------------------------------
 def main() -> int:
+    load_env()
     ap = argparse.ArgumentParser()
     ap.add_argument('--season', type=int, default=int(os.environ.get('SEASON', 0)) or None)
     ap.add_argument('--force', action='store_true', help='recompute lineups and ratings for final games too')

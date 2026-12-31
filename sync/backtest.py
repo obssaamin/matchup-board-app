@@ -27,6 +27,7 @@ import pandas as pd
 
 import nflreadpy as nfl
 
+from env import load_env
 from projections import Context, ppr_points, project_week, week_state  # noqa: F401  (ppr_points re-exported for notebooks)
 from tendency import Tendency
 from usage import Usage
@@ -216,6 +217,7 @@ def calibrate(first=2021, last=2026) -> None:
 
 
 def main() -> int:
+    load_env()
     ap = argparse.ArgumentParser()
     ap.add_argument('--season', type=int, default=int(os.environ.get('SEASON', 0)) or None)
     ap.add_argument('--from-week', type=int, default=4)

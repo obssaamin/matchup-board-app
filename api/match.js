@@ -39,19 +39,40 @@ export default async function handler(req, res) {
         order by pr.proj_ppr desc`, [id, g.season, g.week])).rows;
 
     const ids = [...new Set([...lineup.map((r) => r.player_id), ...projRows.map((r) => r.player_id)])];
-    const lineupIds = lineup.map((r) => r.player_id);
+    // Kickers and D/ST are not depth chart starters. Take the projected kicker, or else the team's latest one.
+    const special = [];
+    for (const t of [g.away_team, g.home_team]) {
+      let k = projRows.find((r) => r.team === t && r.grp === 'K');
+      k ||= (await pool.query(
+        `select pg.player_id, coalesce(p.full_name, pg.player_id) as full_name, coalesce(p.last_name, pg.player_id) as last_name
+           from player_games pg left join players p on p.player_id = pg.player_id
+          where pg.season = $1 and pg.week < $2 and pg.team = $3 and pg.grp = 'K'
+          order by pg.week desc limit 1`, [g.season, g.week, t])).rows[0];
+      if (k) special.push({ team: t, grp: 'K', id: k.player_id, name: k.last_name, full: k.full_name });
+      special.push({ team: t, grp: 'DST', id: `DST:${t}`, name: `${t} D/ST`, full: `${t} D/ST` });
+    }
+    const historyIds = [...lineup.map((r) => r.player_id), ...special.map((s) => s.id)];
     const [games, inj] = ids.length ? await Promise.all([
       pool.query(
         `select player_id, week, opponent, is_away, stats from (
            select player_id, week, opponent, is_away, stats,
                   row_number() over (partition by player_id order by week desc) as rn
              from player_games where season = $1 and week < $2 and player_id = any($3)) t
-          where rn <= 5 order by player_id, week desc`, [g.season, g.week, lineupIds]),
+          where rn <= 5 order by player_id, week desc`, [g.season, g.week, historyIds]),
       pool.query('select player_id, status, detail from injuries where season = $1 and week = $2 and player_id = any($3)', [g.season, g.week, ids]),
     ]) : [{ rows: [] }, { rows: [] }];
 
+    // Where each quarterback finished among all quarterbacks that week, by fantasy points.
+    const ranks = (await pool.query(
+      `select player_id, week, rank() over (partition by week order by coalesce((stats->>'ppr')::numeric, 0) desc) as rank
+         from player_games where season = $1 and week < $2 and grp = 'QB'`, [g.season, g.week])).rows;
+    const qbRank = Object.fromEntries(ranks.map((r) => [`${r.player_id}|${r.week}`, Number(r.rank)]));
+
     const recent = {};
-    for (const r of games.rows) (recent[r.player_id] ||= []).push({ week: r.week, opp: r.opponent, away: r.is_away, s: r.stats });
+    for (const r of games.rows) {
+      const rank = qbRank[`${r.player_id}|${r.week}`];
+      (recent[r.player_id] ||= []).push({ week: r.week, opp: r.opponent, away: r.is_away, s: rank ? { ...r.stats, rank } : r.stats });
+    }
     const injury = Object.fromEntries(inj.rows.map((r) => [r.player_id, { status: r.status, detail: r.detail }]));
 
     const teams = { [g.away_team]: { off: [], def: [], formation: null }, [g.home_team]: { off: [], def: [], formation: null } };
@@ -65,6 +86,8 @@ export default async function handler(req, res) {
         faces: r.faces_player_id, injury: injury[r.player_id] || null, games: recent[r.player_id] || [],
       });
     }
+
+    for (const { team: t, ...p } of special) (teams[t].st ||= []).push({ ...p, pos: p.grp === 'DST' ? 'D/ST' : 'K', injury: injury[p.id] || null, games: recent[p.id] || [] });
 
     // actual PPR is only trusted when stats for this team have been loaded (nflverse posts them overnight)
     const final = g.status === 'final';

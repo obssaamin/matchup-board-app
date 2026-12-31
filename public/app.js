@@ -228,7 +228,8 @@ function view(m) {
   const byId = Object.fromEntries([...m.teams[away].off, ...m.teams[away].def, ...m.teams[home].off, ...m.teams[home].def].map((p) => [p.id, p]));
   const info = { away: g.away, home: g.home };
   return { g, offT, defT, offTeam: info.away.abbr === offT ? g.away : g.home, defTeam: info.away.abbr === defT ? g.away : g.home,
-    off, def, defStart: def.filter((p) => p.starter), all: [...off, ...def.filter((p) => p.starter)], byId, formation: m.teams[defT].formation };
+    off, def, defStart: def.filter((p) => p.starter), all: [...off, ...def.filter((p) => p.starter)], byId, formation: m.teams[defT].formation,
+    kicker: (m.teams[offT].st || []).filter((p) => p.grp === 'K'), dst: (m.teams[defT].st || []).filter((p) => p.grp === 'DST') };
 }
 const pickBy = (arr, pos) => arr.filter((p) => p.pos === pos).sort((a, b) => a.order - b.order);
 function offenseRows(off) {
@@ -272,10 +273,10 @@ const bad = (n) => (v) => (v >= n ? 'bad' : '');
 const FUM = bad(0.5), SNAP = up(75, 50), TD = plus(0.5, 0.25);
 const RECEIVER = { car: null, ryd: plus(20, 10), rtd: TD, rectd: TD, fl: FUM, snap_pct: SNAP };
 const GRADES = {
-  QB: { cmp_pct: up(65, 58), pyd: up(250, 200), ptd: up(2, 1), int: down(0, 1), sk: down(1, 3), ryd: plus(30, 15), rtd: TD, fl: FUM, snap_pct: SNAP, ppr: up(18, 12) },
+  QB: { rank: down(12, 24), car: null, cmp_pct: up(65, 58), pyd: up(250, 200), ptd: up(2, 1), int: down(0, 1), sk: down(1, 3), ryd: plus(30, 15), rtd: TD, fl: FUM, snap_pct: SNAP, ppr: up(18, 12) },
   RB: { car: up(15, 10), ryd: up(70, 40), ypc: up(4, 3), rtd: TD, tgt: up(4, 2), rec: up(3, 2), recyd: up(30, 15), rectd: TD, fl: FUM, snap_pct: up(60, 40), ppr: up(14, 8) },
-  WR: { ...RECEIVER, tgt: up(7, 4), rec: up(5, 3), recyd: up(70, 40), ay: up(80, 40), tgt_pct: up(22, 15), ppr: up(14, 8) },
-  TE: { ...RECEIVER, tgt: up(6, 3), rec: up(4, 2), recyd: up(50, 30), ay: up(50, 25), tgt_pct: up(18, 12), ppr: up(11, 6) },
+  WR: { ...RECEIVER, ypt: up(8.5, 7), tgt: up(7, 4), rec: up(5, 3), recyd: up(70, 40), ay: up(80, 40), tgt_pct: up(22, 15), ppr: up(14, 8) },
+  TE: { ...RECEIVER, ypt: up(8, 6.5), tgt: up(6, 3), rec: up(4, 2), recyd: up(50, 30), ay: up(50, 25), tgt_pct: up(18, 12), ppr: up(11, 6) },
   OL: { snap_pct: up(90, 70), tm_sk: down(1, 3), tm_ryd: up(120, 90) },
   DL: { tkl: up(4, 2), sck: plus(0.5, 0.25), qbh: plus(1, 0.5), tfl: plus(1, 0.5) },
   LB: { tkl: up(7, 4), tfl: plus(1, 0.5), sck: plus(0.5, 0.25), pd: plus(1, 0.5) },
@@ -285,7 +286,7 @@ const GRADES = {
   DST: { sck: up(3, 2), to: up(2, 1), pa: down(17, 24), ppr: up(8, 5) },
 };
 // Rates are worked out from their two parts; no attempts means no value (and no color).
-const RATES = { ypc: ['ryd', 'car', 1], cmp_pct: ['cmp', 'att', 100], fg_pct: ['fgm', 'fga', 100], xp_pct: ['xpm', 'xpa', 100] };
+const RATES = { ypc: ['ryd', 'car', 1], ypt: ['recyd', 'tgt', 1], cmp_pct: ['cmp', 'att', 100], fg_pct: ['fgm', 'fga', 100], xp_pct: ['xpm', 'xpa', 100] };
 const statVal = (s, k) => { const r = RATES[k]; return r ? (s[r[1]] ? (r[2] * (s[r[0]] || 0)) / s[r[1]] : null) : s[k]; };
 function grade(grp, key, v) {
   const rule = GRADES[grp] && GRADES[grp][key];
@@ -298,11 +299,18 @@ const GRADE_KEY = `<p class="gkey">${tint('g-good', 'Good')} \u00B7 ${tint('g-ok
 
 /* ---- stats ---- */
 const N = (v, a) => (a ? Math.round((v || 0) * 10) / 10 : (v || 0));
+const snapPct = (s) => (s.snap_pct === undefined ? '\u2013' : R(s.snap_pct) + '%');
+const rate = (s, k) => { const v = statVal(s, k); return v === null || v === undefined ? '\u2013' : v.toFixed(1); };
 const COLS = {
-  QB: { k: ['cmp_pct', 'pyd', 'ptd', 'int'], h: ['CMP/ATT', 'YDS', 'TD', 'INT'], f: (s, a) => [`${R(s.cmp || 0)}/${R(s.att || 0)}`, R(s.pyd || 0), N(s.ptd, a), N(s.int, a)] },
-  RB: { k: ['car', 'ryd', 'ypc', 'rtd'], h: ['CAR', 'YDS', 'AVG', 'TD'], f: (s, a) => [R(s.car || 0), R(s.ryd || 0), s.car ? (s.ryd / s.car).toFixed(1) : '0.0', N(s.rtd, a)] },
-  WR: { k: ['rec', 'tgt', 'recyd', 'rectd'], h: ['REC', 'TGT', 'YDS', 'TD'], f: (s, a) => [N(s.rec, a), N(s.tgt, a), R(s.recyd || 0), N(s.rectd, a)] },
+  QB: { k: ['cmp_pct', 'pyd', 'ptd', 'int', 'snap_pct', 'rank', 'sk', 'car', 'ryd', 'rtd'], h: ['CMP/ATT', 'YDS', 'TD', 'INT', 'SNAP%', 'QB RANK', 'SCK', 'CAR', 'RUSH YD', 'RUSH TD'],
+    f: (s, a) => [`${R(s.cmp || 0)}/${R(s.att || 0)}`, R(s.pyd || 0), N(s.ptd, a), N(s.int, a), snapPct(s), s.rank ? R(s.rank) : '\u2013', N(s.sk, a), N(s.car, a), R(s.ryd || 0), N(s.rtd, a)] },
+  RB: { k: ['car', 'ryd', 'ypc', 'rtd', 'snap_pct', 'rec', 'tgt', 'recyd', 'rectd'], h: ['CAR', 'YDS', 'YPC', 'TD', 'SNAP%', 'REC', 'TGT', 'REC YD', 'REC TD'],
+    f: (s, a) => [N(s.car, a), R(s.ryd || 0), rate(s, 'ypc'), N(s.rtd, a), snapPct(s), N(s.rec, a), N(s.tgt, a), R(s.recyd || 0), N(s.rectd, a)] },
+  WR: { k: ['rec', 'tgt', 'recyd', 'rectd', 'snap_pct', 'ypt'], h: ['REC', 'TGT', 'YDS', 'TD', 'SNAP%', 'YPT'],
+    f: (s, a) => [N(s.rec, a), N(s.tgt, a), R(s.recyd || 0), N(s.rectd, a), snapPct(s), rate(s, 'ypt')] },
   TE: null,
+  K: { k: ['fg_pct', 'long', 'xp_pct', 'ppr'], h: ['FG', 'LONG', 'XP', 'PTS'], f: (s, a) => [`${N(s.fgm, a)}/${N(s.fga, a)}`, N(s.long, a), `${N(s.xpm, a)}/${N(s.xpa, a)}`, N(s.ppr, a)] },
+  DST: { k: ['sck', 'to', 'pa', 'ppr'], h: ['SACKS', 'TAKEAWAYS', 'PTS ALLOWED', 'PTS'], f: (s, a) => [N(s.sck, a), N(s.to, a), N(s.pa, a), N(s.ppr, a)] },
   OL: { k: ['snaps', 'snap_pct', 'tm_sk', 'tm_ryd'], h: ['SNAPS', 'SNAP%', 'TM SK', 'TM RUSH'], f: (s, a) => [R(s.snaps || 0), R(s.snap_pct || 0) + '%', N(s.tm_sk, a), R(s.tm_ryd || 0)] },
   DL: { k: ['tkl', 'sck', 'qbh', 'tfl'], h: ['TKL', 'SCK', 'QBH', 'TFL'], f: (s, a) => [N(s.tkl, a), N(s.sck, a), N(s.qbh, a), N(s.tfl, a)] },
   LB: { k: ['tkl', 'tfl', 'sck', 'pd'], h: ['TKL', 'TFL', 'SCK', 'PD'], f: (s, a) => [N(s.tkl, a), N(s.tfl, a), N(s.sck, a), N(s.pd, a)] },
@@ -323,20 +331,23 @@ function statsTable(p, limit) {
 }
 
 const GROUPS = [['QB', 'Quarterbacks'], ['RB', 'Running backs'], ['WR', 'Wide receivers'], ['TE', 'Tight ends'], ['OL', 'Offensive line'],
-  ['DL', 'Defensive line'], ['LB', 'Linebackers'], ['CB', 'Cornerbacks'], ['S', 'Safeties']];
+  ['DL', 'Defensive line'], ['LB', 'Linebackers'], ['CB', 'Cornerbacks'], ['S', 'Safeties'],
+  ['K', 'Kicker'], ['DST', 'Defense / special teams']];
 function statsView(v) {
   let out = '', first = true;
-  const unitOf = (p) => (v.off.includes(p) ? 'off' : 'def');
+  // the kicker goes with the team on offense, the D/ST with the team on defense
+  const all = [...v.all, ...v.kicker, ...v.dst];
+  const unitOf = (p) => (v.off.includes(p) || v.kicker.includes(p) ? 'off' : 'def');
   for (const [grp, label] of GROUPS) {
-    const ps = v.all.filter((p) => p.grp === grp);
+    const ps = all.filter((p) => p.grp === grp);
     if (!ps.length) continue;
     out += `<div class="sgroup">${label} · ${esc((unitOf(ps[0]) === 'off' ? v.offTeam : v.defTeam).nick)}</div>`;
     for (const p of ps) {
-      out += `<details class="srow"${first ? ' open' : ''}><summary>${avatar(p, 34, unitOf(p))}<div class="who"><b>${esc(p.name)}</b><span>${esc(p.pos)}</span></div>${pill(p.rating)}<span class="chev">${ICON.chev}</span></summary>${statsTable(p, 5)}</details>`;
+      out += `<details class="srow"${first ? ' open' : ''}><summary>${avatar(p, 34, unitOf(p))}<div class="who"><b>${esc(p.name)}</b><span>${esc(p.pos)}</span></div>${p.grp === 'K' || p.grp === 'DST' ? '' : pill(p.rating)}<span class="chev">${ICON.chev}</span></summary>${statsTable(p, 5)}</details>`;
       first = false;
     }
   }
-  return `<p class="empty" style="padding-top:4px">Last five games for each starter, before this game.</p>${out}`;
+  return `<p class="empty" style="padding-top:4px">Last five games for each starter, before this game. Swipe a table sideways for more columns.</p>${out}`;
 }
 
 /* ---- analysis ---- */
