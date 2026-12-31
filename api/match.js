@@ -35,6 +35,7 @@ export default async function handler(req, res) {
          left join players p on p.player_id = pr.player_id
          left join player_games pg on pg.player_id = pr.player_id and pg.season = $2 and pg.week = $3
         where pr.game_id = $1
+          and not exists (select 1 from injuries i where i.player_id = pr.player_id and i.season = $2 and i.week = $3 and i.status = 'Out')
         order by pr.proj_ppr desc`, [id, g.season, g.week])).rows;
 
     const ids = [...new Set([...lineup.map((r) => r.player_id), ...projRows.map((r) => r.player_id)])];

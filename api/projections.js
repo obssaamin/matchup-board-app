@@ -23,6 +23,7 @@ export default async function handler(req, res) {
          left join players p on p.player_id = pr.player_id
          left join player_games pg on pg.player_id = pr.player_id and pg.season = g.season and pg.week = g.week
         where g.season = $1 and g.week = $2 ${posOk ? 'and pr.grp = $3' : ''}
+          and not exists (select 1 from injuries i where i.player_id = pr.player_id and i.season = $1 and i.week = $2 and i.status = 'Out')
         order by pr.proj_ppr desc`, posOk ? [season, week, pos] : [season, week])).rows;
 
     send(res, 200, {

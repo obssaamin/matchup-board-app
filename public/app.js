@@ -69,6 +69,16 @@ async function loadMatch(id) {
   state.loading = false; render(true);
   if (state.tab === 'live' && state.match) loadLive(false);
 }
+async function loadPlayer(id, week) {
+  const t = ++token; state.loading = true; state.error = null; state.player = null; render(true);
+  try {
+    const data = await api(`/api/player?id=${encodeURIComponent(id)}${week ? '&week=' + encodeURIComponent(week) : ''}`);
+    if (t !== token) return;
+    state.player = data;
+  } catch (e) { if (t === token) state.error = e.message; }
+  if (t !== token) return;
+  state.loading = false; render(true);
+}
 async function loadStatus() {
   try { state.status = await api('/api/status'); } catch { state.status = { error: true }; }
   if (state.view === 'prefs' || state.view === 'home') render(false);
@@ -85,9 +95,12 @@ function route() {
     state.view = 'game'; loadMatch(id);
   } else if (h === 'prefs') {
     state.view = 'prefs'; token++; state.loading = false; state.error = null; render(true); loadStatus();
+  } else if (h.startsWith('player/')) {
+    const [id, week] = h.slice(7).split('/');
+    state.view = 'player'; loadPlayer(id, week);
   } else if (h === 'proj') {
     state.view = 'proj';
-    if (state.proj.data) { token++; render(true); } else loadProj();
+    if (state.proj.data) { token++; render(true); $screen.scrollTop = state.proj.scroll || 0; } else loadProj();
   } else {
     state.view = 'home';
     if (state.home) { token++; state.loading = false; state.error = null; render(true); scheduleScores(); } else loadHome();
@@ -457,6 +470,62 @@ function liveView(v) {
     <p class="empty">PPR: 1 point per catch, 0.1 per rush or receiving yard, 0.04 per passing yard, 6 per rushing or receiving touchdown, 4 per passing touchdown, \u22122 per interception or lost fumble. Live numbers leave out two-point conversions. On pace = points so far plus the pre-game projection for the share of the game left.</p>`;
 }
 
+/* ---- player page ---- */
+// [heading, stat key or function, how the season column is combined]
+const n0 = (k) => (s) => s[k] ?? 0;
+const PCOLS = {
+  QB: [['CMP', 'cmp'], ['ATT', 'att'], ['PASS YD', 'pyd'], ['PASS TD', 'ptd'], ['INT', 'int'], ['SCK', 'sk'], ['CAR', 'car'], ['RUSH YD', 'ryd'], ['RUSH TD', 'rtd'], ['FUM', 'fl'], ['SNAP%', 'snap_pct', 'avg']],
+  RB: [['CAR', 'car'], ['RUSH YD', 'ryd'], ['RUSH TD', 'rtd'], ['TGT', 'tgt'], ['REC', 'rec'], ['REC YD', 'recyd'], ['REC TD', 'rectd'], ['FUM', 'fl'], ['SNAP%', 'snap_pct', 'avg']],
+  WR: [['TGT', 'tgt'], ['REC', 'rec'], ['REC YD', 'recyd'], ['REC TD', 'rectd'], ['AIR YD', 'ay'], ['TGT%', 'tgt_pct', 'avg'], ['CAR', 'car'], ['RUSH YD', 'ryd'], ['RUSH TD', 'rtd'], ['FUM', 'fl'], ['SNAP%', 'snap_pct', 'avg']],
+  K: [['FGM', 'fgm'], ['FGA', 'fga'], ['LONG', 'long', 'max'], ['XPM', 'xpm'], ['XPA', 'xpa']],
+  DST: [['SACKS', 'sck'], ['TAKEAWAYS', 'to'], ['PTS ALLOWED', 'pa']],
+};
+PCOLS.TE = PCOLS.WR;
+function playerView() {
+  const back = '<a class="pback" href="#proj">' + ICON.back + 'Players</a>';
+  if (state.error) return back + stateBox('Could not load this player', state.error, true);
+  const d = state.player;
+  if (!d) return back + loadingBox('Loading player');
+  const p = d.player, cols = PCOLS[p.grp] || [];
+  const games = d.games;
+  // older rows (synced before this page existed) may not carry every stat: show a dash instead of a false zero
+  const show = (v) => (v === undefined || v === null ? '\u2013' : String(Math.round(v * 10) / 10));
+  const combine = (key, how) => {
+    const v = games.map((g) => g.s[key]).filter((x) => x !== undefined && x !== null);
+    if (!v.length) return null;
+    return how === 'avg' ? avg(v) : how === 'max' ? Math.max(...v) : v.reduce((a, b) => a + b, 0);
+  };
+  const pts = games.map((g) => g.s.ppr).filter((x) => x !== undefined);
+  const total = pts.reduce((a, b) => a + b, 0);
+  const tile = (label, value) => `<div class="mk"><span>${label}</span><b>${value}</b></div>`;
+
+  const n = d.next;
+  let week = `<div class="mkcard"><p>No game in Week ${d.week}.</p></div>`;
+  if (n) {
+    const j = n.projection;
+    const when = `Week ${n.week} ${n.away ? '@' : 'vs'} ${esc(n.opp)} \u00B7 ${dfmt(n.kickoff, { weekday: 'short' })} ${tfmt(n.kickoff)}`;
+    const why = d.injury && d.injury.status === 'Out'
+      ? (d.injury.week === n.week ? 'Ruled out for this game.' : `Ruled out in Week ${d.injury.week}; no new designation yet.`)
+      : 'No projection for this game.';
+    week = `<div class="mkcard"><p>${when}</p>${j ? `<div class="pbig"><b>${f1(j.proj)}</b><span>projected points</span></div>${rangeBar(j, scaleMax([j]))}<p>${lineText(j.grp, j.line)}</p><div class="chips">${driverChips(j)}</div>` : `<p><b>${why}</b></p>`}<a class="pgame" href="#game/${encodeURIComponent(n.game)}/proj">See the full matchup</a></div>`;
+  }
+
+  const rows = games.map((g) => `<tr><td>W${g.week} ${g.away ? '@' : 'vs'} ${esc(g.opp || '')}</td><td><b>${show(g.s.ppr)}</b></td><td>${g.proj === null ? '\u2013' : f1(g.proj)}</td>${cols.map(([, k]) => `<td>${show(g.s[k])}</td>`).join('')}</tr>`).join('');
+  const sum = `<tr class="avg"><td>Season</td><td>${show(total)}</td><td></td>${cols.map(([, k, how]) => `<td>${show(combine(k, how))}</td>`).join('')}</tr>`;
+  const per = `<tr class="avg"><td>Per game</td><td>${pts.length ? f1(total / pts.length) : '\u2013'}</td><td></td>${cols.map(([, k, how]) => { const v = combine(k, how); return `<td>${v === null ? '\u2013' : how ? show(v) : f1(v / games.length)}</td>`; }).join('')}</tr>`;
+  const log = games.length
+    ? `<div class="tw"><table class="st log"><thead><tr><th>Game</th><th>PTS</th><th>PROJ</th>${cols.map(([h]) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows}${sum}${per}</tbody></table></div>`
+    : '<div class="empty">No games played this season.</div>';
+
+  return `${back}
+    <header class="phead">${p.team ? logo(p.team) : ''}<div><h1>${esc(p.name)}</h1><p>${esc(posName(p.grp))}${p.number !== null && p.number !== undefined ? ' \u00B7 #' + p.number : ''}${p.team ? ' \u00B7 ' + esc(p.team.name) : ''}</p>
+      ${d.injury && d.injury.week >= d.week - 1 ? `<span class="chip dn">${esc(d.injury.status)} \u00B7 Week ${d.injury.week}${d.injury.detail ? ' \u00B7 ' + esc(d.injury.detail) : ''}</span>` : ''}</div></header>
+    ${week}
+    <div class="sgroup">${d.season} season</div>
+    <div class="mkcard"><div class="mkgrid">${tile('Games', games.length)}${tile(p.grp === 'K' || p.grp === 'DST' ? 'Points' : 'PPR points', f1(total))}${tile('Per game', pts.length ? f1(total / pts.length) : '\u2013')}${tile('Best', pts.length ? f1(Math.max(...pts)) : '\u2013')}</div></div>
+    <div class="sgroup">Game log</div>${log}`;
+}
+
 /* ---- projections hub ---- */
 const PROJ_POS = ['ALL', 'QB', 'RB', 'WR', 'TE', 'K', 'DST'];
 const PROJ_TOP = 80;
@@ -485,11 +554,11 @@ function projView() {
   const max = scaleMax(d.players);
   const rows = d.players.map((p, i) => {
     const has = p.actual !== null && p.actual !== undefined;
-    return `<a class="prj-row" data-pos="${esc(p.grp)}" data-q="${esc(plain(`${p.name} ${p.team}`))}" data-rank="${i + 1}" href="#game/${encodeURIComponent(p.game)}/proj"><span class="rk">${i + 1}</span>
+    return `<a class="prj-row" data-pos="${esc(p.grp)}" data-q="${esc(plain(`${p.name} ${p.team}`))}" data-rank="${i + 1}" href="#player/${encodeURIComponent(p.id)}/${d.week}"><span class="rk">${i + 1}</span>
       <div class="who"><b>${esc(p.name)}</b><span>${esc(p.team)} \u00B7 ${esc(posName(p.grp))} \u00B7 ${p.away ? '@' : 'vs'} ${esc(p.opp)}${p.availability ? ' \u00B7 ' + esc(cap(p.availability)) : ''}</span>${rangeBar({ floor: p.floor, ceil: p.ceil, proj: p.proj, actual: p.actual }, max)}</div>
       ${rating(p.rating)}<div class="pj${has ? ' fin' : ''}">${has ? `<b>${f1(p.actual)}</b><span>proj ${f1(p.proj)}</span>` : `<b>${f1(p.proj)}</b><span>${dfmt(p.kickoff, { weekday: 'short' })} ${tfmt(p.kickoff)}</span>`}</div></a>`;
   }).join('');
-  return `<div class="hhead"><div><h1>Projections</h1><p>${cur ? esc(weekLabel(cur)) : ''} \u00B7 Full PPR</p></div>
+  return `<div class="hhead"><div><h1>Players</h1><p>${cur ? esc(weekLabel(cur)) : ''} \u00B7 Full PPR</p></div>
     <label class="weeksel"><select id="pweek" aria-label="Select week">${opts}</select>${ICON.down}</label></div>${chips}
     ${P.loading ? loadingBox('Loading\u2026') : ''}${P.error ? `<p class="warn">${esc(P.error)}</p>` : ''}
     ${rows}<div class="empty" id="pnone" hidden>${d.players.length ? 'No player or team matches.' : 'No projections for this week yet.'}</div>
@@ -556,8 +625,8 @@ function sheetView() {
 
 /* ---------- render ---------- */
 function render(reset) {
-  $screen.innerHTML = state.view === 'game' ? gameView() : state.view === 'prefs' ? prefsView() : state.view === 'proj' ? projView() : homeView();
-  const here = state.view === 'prefs' ? 'prefs' : state.view === 'proj' ? 'proj' : 'home';
+  $screen.innerHTML = state.view === 'game' ? gameView() : state.view === 'prefs' ? prefsView() : state.view === 'proj' ? projView() : state.view === 'player' ? playerView() : homeView();
+  const here = state.view === 'prefs' ? 'prefs' : state.view === 'proj' || state.view === 'player' ? 'proj' : 'home';
   for (const k of ['home', 'proj', 'prefs']) {
     const a = document.getElementById('nav-' + k);
     if (k === here) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -589,6 +658,7 @@ document.addEventListener('click', (e) => {
     if (kind === 'live') loadLive(false);
     else if (kind === 'proj') loadProj();
     else if (state.view === 'game') loadMatch(state.gid);
+    else if (state.view === 'player') route();
     else loadHome(state.home && state.home.week);
   }
 });
@@ -599,6 +669,8 @@ document.addEventListener('change', (e) => {
 document.addEventListener('input', (e) => { if (e.target.id === 'psearch') { state.proj.q = e.target.value; filterProj(); } });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.sheet) { state.sheet = null; sheetView(); } });
 window.addEventListener('hashchange', route);
+// remember where the projections list was, so coming back from a player lands on the same row
+$screen.addEventListener('click', (e) => { if (e.target.closest('.prj-row')) state.proj.scroll = $screen.scrollTop; });
 loadStatus();
 route();
 })();

@@ -24,6 +24,7 @@ import psycopg2.extras as pgx
 import nflreadpy as nfl
 
 import kdst
+from availability import carried_statuses, lost_spot, sidelined
 from lineups import pick_lineup
 from projections import Context as ProjContext, project_week, week_state
 from ratings import POS_TO_GRP, WeekModel
@@ -94,6 +95,7 @@ def load_all(season: int) -> dict:
         'ts_hist': get('team stats (2 seasons)', nfl.load_team_stats, seasons=[season - 1, season]),
         'snaps_hist': get('snap counts (2 seasons)', nfl.load_snap_counts, seasons=[season - 1, season]),
         'opportunity': get('expected fantasy points', nfl.load_ff_opportunity, seasons=[season - 1, season]),
+        'rosters_weekly': get('weekly rosters', nfl.load_rosters_weekly, seasons=season),
         'rosters_hist': get('rosters (2 seasons)', nfl.load_rosters, seasons=[season - 1, season]),
         'snaps': get('snap counts', nfl.load_snap_counts, seasons=season),
         'inj': get('injuries', nfl.load_injuries, seasons=season),
@@ -218,6 +220,11 @@ def stat_dict(grp: str, r: dict, team_sacks: float, team_rush: float) -> dict:
                  ff=g('def_fumbles_forced'), snaps=g('defense_snaps'), snap_pct=g('defense_pct') * 100)
     if grp in ('QB', 'RB', 'WR', 'TE'):
         s['ppr'] = g('fantasy_points_ppr')
+        s['snaps'], s['snap_pct'] = g('offense_snaps'), g('offense_pct') * 100
+        s['fl'] = g('sack_fumbles_lost') + g('rushing_fumbles_lost') + g('receiving_fumbles_lost')
+        s['car'], s['rtd'] = g('carries'), g('rushing_tds')
+        if grp != 'QB':
+            s['ay'], s['tgt_pct'] = g('receiving_air_yards'), g('target_share') * 100
     return {k: rd(v) for k, v in s.items()}
 
 
@@ -270,6 +277,14 @@ def injury_rows(inj: pd.DataFrame) -> list[tuple]:
 # ------------------------------------------------------------------------------------------------
 # lineups + ratings
 # ------------------------------------------------------------------------------------------------
+def latest_rosters(rosters: pd.DataFrame) -> dict:
+    """player_id -> (team, roster status), from each player's latest row."""
+    if not len(rosters):
+        return {}
+    latest = rosters.sort_values('week').drop_duplicates('gsis_id', keep='last')
+    return {r.gsis_id: (r.team, r.status) for r in latest.itertuples() if isinstance(r.gsis_id, str)}
+
+
 def build_lineups_and_ratings(cur, d: dict, season: int, force: bool) -> dict:
     sched, depth = d['sched'], d['depth']
     if not len(depth):
@@ -291,7 +306,7 @@ def build_lineups_and_ratings(cur, d: dict, season: int, force: bool) -> dict:
     ts, ps = d['ts'], d['ps']
     models: dict[int, WeekModel] = {}
 
-    def lineup_at(team: str, kickoff: pd.Timestamp):
+    def lineup_at(team: str, kickoff: pd.Timestamp, skip: set):
         """Starters from the latest depth chart snapshot at or before kickoff (earliest snapshot if none)."""
         times = snap_times.get(team)
         if times is None or not len(times):
@@ -300,13 +315,17 @@ def build_lineups_and_ratings(cur, d: dict, season: int, force: bool) -> dict:
         before = times[times <= kt]
         pick = before.max() if len(before) else times.min()
         g = by_team[team]
-        return pick_lineup(g[g['t'] == pick])
+        g = g[g['t'] == pick]
+        return pick_lineup(g[~g['gsis_id'].isin(skip)])
 
     lineup_rows, rating_rows, ids = [], [], []
+    latest_roster = latest_rosters(d['rosters'])
     for g in todo:
         hhmm = g.gametime if isinstance(g.gametime, str) and g.gametime else '13:00'
         kick = pd.Timestamp(f'{g.gameday} {hhmm}').tz_localize('America/New_York').tz_convert('UTC')
-        a, h = lineup_at(g.away_team, kick), lineup_at(g.home_team, kick)
+        # finished games keep the depth chart as it stood
+        skip = set() if g.game_id in final else sidelined(d['inj'], sched, int(g.week), latest_roster)
+        a, h = lineup_at(g.away_team, kick, skip), lineup_at(g.home_team, kick, skip)
         if not a or not h:
             continue
         wk = int(g.week)
@@ -382,12 +401,17 @@ def build_projections(cur, d: dict, season: int, force: bool) -> dict:
     if len(inj):
         for r in inj[inj['report_status'].notna() & inj['gsis_id'].notna()].itertuples():
             inj_by_week.setdefault(int(r.week), {})[r.gsis_id] = r.report_status
-    roster_map = {}
-    if len(d['rosters']):
-        latest = d['rosters'].sort_values('week').drop_duplicates('gsis_id', keep='last')
-        roster_map = {r.gsis_id: (r.team, r.status) for r in latest.itertuples() if isinstance(r.gsis_id, str)}
+    roster_map = latest_rosters(d['rosters'])
+    cur.execute('select player_id, week from player_games where season=%s', (season,))
+    played = {(pid, wk) for pid, wk in cur.fetchall()}
+    cur.execute("select game_id, player_id from lineups where side = 'off' and starter and game_id = any(%s)", (ids,))
+    starters: dict[str, set] = {}
+    for gid, pid in cur.fetchall():
+        starters.setdefault(gid, set()).add(pid)
 
     ctx = ProjContext(d['ps_hist'], d['sched_hist'])
+    ro = d['rosters']
+    kickers = set(ro[ro['position'] == 'K']['gsis_id']) if len(ro) else set()
     kd_table = kdst.team_table(d['ts_hist'], d['sched_hist']) if len(d['ts_hist']) else None
     sched = d['sched']
     tendency = Tendency(ctx, d['sched_hist'], inj)
@@ -403,16 +427,29 @@ def build_projections(cur, d: dict, season: int, force: bool) -> dict:
             sel = [g[0] for g in gs if bool(g[3]) == is_final]
             if not sel:
                 continue
-            out = project_week(ctx, season, wk, sched[sched['game_id'].isin(sel)], inj_by_week.get(wk, {}), ratings,
-                               rosters=None if is_final else roster_map, lineup_qb=lineup_qb, state=state, tendency=adj)
+            # A finished week uses that week's roster, so players on injured reserve then are left out. An upcoming
+            # week uses the latest roster, plus last game's Out players until this week's designations are posted.
+            injured = inj_by_week.get(wk, {})
+            if is_final:
+                w = d['rosters_weekly']
+                w = w[w['week'] == wk] if len(w) else w
+                roster = {r.gsis_id: (r.team, r.status) for r in w.itertuples() if isinstance(r.gsis_id, str)} or None
+            else:
+                roster = roster_map
+                injured = {**carried_statuses(inj, sched, wk), **injured}
+                first_string = set().union(*(starters.get(gid, set()) for gid in sel))
+                skill = {pid: v for pid, v in roster_map.items() if pid not in kickers}
+                injured.update(dict.fromkeys(lost_spot(inj, sched, wk, skill, played, first_string), 'Out'))
+            out = project_week(ctx, season, wk, sched[sched['game_id'].isin(sel)], injured, ratings,
+                               rosters=roster, lineup_qb=lineup_qb, state=state, tendency=adj)
             usage.apply(out, season, wk)
             for r in out:
                 rows.append((r['game_id'], r['player_id'], r['team'], r['grp'], round(r['proj_ppr'], 1), round(r['floor_ppr'], 1),
                              round(r['ceil_ppr'], 1), json.dumps(r['proj']), json.dumps(r['drivers']), r['confidence'], r['status']))
             if kd_table is None:
                 continue
-            for r in kdst.project(kd_table, d['ps_hist'], season, wk, sched[sched['game_id'].isin(sel)], inj_by_week.get(wk, {}),
-                                  rosters=None if is_final else roster_map):
+            for r in kdst.project(kd_table, d['ps_hist'], season, wk, sched[sched['game_id'].isin(sel)], injured,
+                                  rosters=roster):
                 rows.append((r['game_id'], r['player_id'], r['team'], r['grp'], round(r['proj_ppr'], 1), round(r['floor_ppr'], 1),
                              round(r['ceil_ppr'], 1), json.dumps(r['proj']), json.dumps(r['drivers']), r['confidence'], r['status']))
     cur.execute('delete from projections where game_id = any(%s)', (ids,))
@@ -469,8 +506,8 @@ def main() -> int:
                      for tm, op, away in ((g.away_team, g.home_team, True), (g.home_team, g.away_team, False))}
             table = kdst.team_table(d['ts_hist'], d['sched_hist'])
             upsert(cur, 'player_games', ['player_id', 'season', 'week', 'team', 'opponent', 'is_away', 'grp', 'stats'],
-                   [(pid, season, wk, tm, op, where.get((wk, tm), (None, None))[1], grp, json.dumps({'ppr': pts}))
-                    for pid, wk, tm, op, grp, pts in kdst.actual_rows(table, d['ps'], season)], ['player_id', 'season', 'week'])
+                   [(pid, season, wk, tm, op, where.get((wk, tm), (None, None))[1], grp, json.dumps(stats))
+                    for pid, wk, tm, op, grp, stats in kdst.actual_rows(table, d['ps'], season)], ['player_id', 'season', 'week'])
         summary['injuries'] = upsert(cur, 'injuries', ['season', 'week', 'player_id', 'team', 'status', 'detail'],
                                      injury_rows(d['inj']), ['season', 'week', 'player_id'])
         log(f'Loaded {summary}')

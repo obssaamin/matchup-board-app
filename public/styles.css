@@ -342,6 +342,19 @@ h1,h2,h3{font-weight:700}
 .prj-row[hidden],#pnone[hidden]{display:none}
 #screen:has(>.prj-row)>.search{grid-column:1/-1}
 
+/* player page */
+.pback{display:inline-flex;align-items:center;gap:4px;min-height:44px;color:var(--muted);text-decoration:none}
+.pback svg{width:18px;height:18px}
+.phead{display:flex;gap:12px;align-items:center;margin:4px 0 12px}
+.phead h1{margin:0;font-size:24px;color:var(--accent);line-height:1.2}
+.phead p{margin:4px 0;color:var(--muted)}
+.pbig{display:flex;align-items:baseline;gap:8px}
+.pbig b{font-size:34px}
+.pbig span{color:var(--muted)}
+.pgame{display:inline-block;min-height:44px;line-height:44px;color:var(--accent)}
+.st.log td,.st.log th{white-space:nowrap;padding-left:8px;padding-right:8px}
+.st.log td:first-child,.st.log th:first-child{position:sticky;left:0;background:var(--bg,#0b0d0c)}
+
 /* sheet */
 .panel{border-radius:0;background:var(--bg);border-color:var(--line)}
 .grab{display:none}
