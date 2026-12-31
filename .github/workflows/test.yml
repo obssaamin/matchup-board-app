@@ -67,7 +67,7 @@ jobs:
 
   # Browser tests on a phone and a desktop viewport.
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04          # Playwright's Chromium install does not support ubuntu-latest (26.04) yet
     timeout-minutes: 15
     services:
       postgres:
