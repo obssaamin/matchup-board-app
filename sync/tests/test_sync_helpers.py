@@ -117,7 +117,7 @@ def test_schema_applies_twice_without_error(conn):
     with conn.cursor() as cur:
         cur.execute(S.ROOT.joinpath('db', 'schema.sql').read_text())
         cur.execute("select count(*) from information_schema.tables where table_schema = 'public'")
-        assert cur.fetchone()[0] == 9
+        assert cur.fetchone()[0] == 10          # nine data tables plus schema_migrations
 
 
 @pytest.mark.db
@@ -158,3 +158,26 @@ def test_rating_check_constraint_rejects_out_of_range_values(conn):
             cur.execute("insert into ratings values ('2026_10_JAX_TEN', 'TEN', 'off', 'p1', 10.5, 0, 0, null)")
         with pytest.raises(psycopg2.errors.CheckViolation):
             cur.execute("insert into lineups values ('2026_10_JAX_TEN', 'TEN', 'special', 'K', 1, 'K', null, 1, true, 'p1')")
+
+
+@pytest.mark.db
+def test_rating_scale_migration_flips_stored_ratings_once(conn):
+    """Ratings used to mean 10 = hardest. The schema flips data saved under the old scale exactly once."""
+    with conn.cursor() as cur:
+        for abbr in ('JAX', 'TEN'):
+            cur.execute("insert into teams (abbr, name, nick, city) values (%s, %s, %s, %s)", (abbr, abbr, abbr, abbr))
+        S.upsert(cur, 'games', S.GAME_COLS, S.game_rows(schedule()), ['game_id'])
+        cur.execute("delete from schema_migrations")                       # pretend this database predates the change
+        cur.execute("insert into ratings values ('2026_10_JAX_TEN', 'TEN', 'off', 'p1', 8.0, 0, 0, null)")
+        cur.execute("""insert into projections values ('2026_10_JAX_TEN', 'p1', 'TEN', 'WR', 12, 6, 18, '{}',
+                       '{"rating": 7.5, "base": 11}', 'high', null), ('2026_10_JAX_TEN', 'p2', 'TEN', 'K', 8, 4, 12, '{}',
+                       '{"rating": null}', 'high', null)""")
+        schema = S.ROOT.joinpath('db', 'schema.sql').read_text()
+        for _ in range(3):                                                  # the sync applies it on every run
+            cur.execute(schema)
+        cur.execute("select rating::float from ratings")
+        assert cur.fetchone()[0] == 2.0
+        cur.execute("select drivers from projections order by player_id")
+        rows = [r[0] for r in cur.fetchall()]
+        assert rows[0] == {'rating': 2.5, 'base': 11}
+        assert rows[1] == {'rating': None}

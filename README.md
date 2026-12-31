@@ -2,7 +2,7 @@
 
 Mobile-first NFL matchup and fantasy hub. Pick a week, open a game, and see:
 
-- **Matchup**: both starting lineups on a field view with a 0.0 to 10.0 matchup rating for every starter (10 is the hardest).
+- **Matchup**: both starting lineups on a field view with a 0.0 to 10.0 matchup rating for every starter (10 is the easiest matchup).
 - **Projections**: pre-game PPR projections for every QB, RB, WR and TE, built from past games, each player's usage and
   efficiency, the betting line and the matchup rating. Tap a player to see what moved the number.
 - **Live**: live fantasy points (full PPR) for every player in a game, with a projected final while it is being played.

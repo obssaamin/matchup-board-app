@@ -1,7 +1,7 @@
 import { db, send, params, team, market, STATUS_SQL } from './_db.js';
 
 // GET /api/match?game=2026_10_JAX_TEN
-// Everything the game page needs for both teams: starters, 0-10 matchup ratings (10 = hardest), who each player faces,
+// Everything the game page needs for both teams: starters, 0-10 matchup ratings (10 = easiest), who each player faces,
 // injury report, the last five games, the betting market, and the pre-game PPR projections.
 export default async function handler(req, res) {
   try {

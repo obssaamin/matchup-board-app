@@ -141,7 +141,7 @@ def run(season: int, from_week: int) -> None:
     if ratings:
         print('\nMatchup effect check (does an easier matchup mean more points than the market-only projection?)')
         d = df.dropna(subset=['rating', 'market']).copy()
-        d['s'] = (5 - d['rating']) / 5
+        d['s'] = (d['rating'] - 5) / 5          # 10 = easiest
         d['miss'] = (d['actual'] - d['market']) / d['market']
         for grp in ('QB', 'RB', 'WR', 'TE', 'ALL'):
             g = d if grp == 'ALL' else d[d['grp'] == grp]

@@ -23,8 +23,9 @@ function ink(hex) {
 }
 const logo = (t, sm) => `<span class="logo${sm ? ' sm' : ''}" style="--c:${esc(t.color || '#445')};--ink:${ink(t.color)}">${esc(t.abbr)}</span>`;
 
-const rcls = (r) => (r === null || r === undefined ? 'none' : r >= 6.6 ? 'hard' : r <= 5.0 ? 'easy' : 'mid');
-const rword = (r) => (r >= 6.6 ? 'Hard' : r <= 5.0 ? 'Favorable' : 'Even');
+// Matchup rating: 0 to 10, where 10 is the easiest matchup (best for the player).
+const rcls = (r) => (r === null || r === undefined ? 'none' : r <= 3.4 ? 'hard' : r >= 5.0 ? 'easy' : 'mid');
+const rword = (r) => (r <= 3.4 ? 'Hard' : r >= 5.0 ? 'Favorable' : 'Even');
 const pill = (r) => `<span class="pill ${rcls(r)}">${r === null || r === undefined ? '–' : f1(r)}</span>`;
 
 // Pill plus a ten-segment gauge, for rows where there is room (projection lists).
@@ -387,7 +388,7 @@ function pairText(kind, o, d, vd) {
 function analysisView(v) {
   const rated = (a) => a.filter((p) => p.rating !== null);
   const oAvg = avg(rated(v.off).map((p) => p.rating)), dAvg = avg(rated(v.defStart).map((p) => p.rating));
-  const sorted = [...rated(v.off)].sort((a, b) => b.rating - a.rating);
+  const sorted = [...rated(v.off)].sort((a, b) => a.rating - b.rating);   // hardest (lowest) first
   const worst = sorted[0], best = sorted[sorted.length - 1];
   const meter = (r) => `var(--${rcls(r)})`;
   const oc = (title, val, txt) => `<div class="ocard"><h3>${title}</h3><div class="big">${f1(val)}</div><div class="meter"><i style="width:${val * 10}%;background:${meter(val)}"></i></div><p>${txt}</p></div>`;
@@ -416,7 +417,7 @@ function analysisView(v) {
   </div>
   <div class="summary"><p>${summary}</p></div>
   <div class="day" style="margin-top:18px">Key matchups</div>${pr}
-  <p class="empty">Ratings run from 0.0 to 10.0, where 10 is the hardest matchup. They blend how the opposing unit has performed this season with the specific players each one lines up against.</p>`;
+  <p class="empty">Ratings run from 0.0 to 10.0, where 10 is the easiest matchup. They blend how the opposing unit has performed this season with the specific players each one lines up against.</p>`;
 }
 
 /* ---- projections ---- */
@@ -641,7 +642,7 @@ function projView() {
     <label class="weeksel"><select id="pweek" aria-label="Select week">${opts}</select>${ICON.down}</label></div>${chips}
     ${P.loading ? loadingBox('Loading\u2026') : ''}${P.error ? `<p class="warn">${esc(P.error)}</p>` : ''}
     ${rows}<div class="empty" id="pnone" hidden>${d.players.length ? 'No player or team matches.' : 'No projections for this week yet.'}</div>
-    <p class="empty">Top 80 by projected points; search to find anyone else. The colored badge is the 0 to 10 matchup rating (10 is hardest). Each projection combines recent usage, player efficiency, the betting line, that rating, recent boom/bust history and (RB, WR) usage trends. Kickers and D/ST use the betting line and recent team form.</p>`;
+    <p class="empty">Top 80 by projected points; search to find anyone else. The colored badge is the 0 to 10 matchup rating (10 is the easiest matchup). Each projection combines recent usage, player efficiency, the betting line, that rating, recent boom/bust history and (RB, WR) usage trends. Kickers and D/ST use the betting line and recent team form.</p>`;
 }
 
 const nameSize = (s) => (s.length >= 10 ? 'xxxl' : s.length >= 9 ? 'xxl' : s.length >= 7 ? 'xl' : '');
@@ -677,7 +678,7 @@ function prefsView() {
     <div class="card"><h2>Data</h2>
       <div class="row"><span>Last sync</span><span>${esc(sync)}</span></div>
       ${sum ? `<div class="row"><span>Season</span><span>${esc(sum.season)}</span></div><div class="row"><span>Games</span><span>${esc(sum.games)}</span></div><div class="row"><span>Players</span><span>${esc(sum.players)}</span></div>` : ''}
-      <div class="row"><span>Rating scale</span><span>0.0 to 10.0, 10 is hardest</span></div>
+      <div class="row"><span>Rating scale</span><span>0.0 to 10.0, 10 is the easiest matchup</span></div>
       <div class="row"><span>Fantasy scoring</span><span>Full PPR</span></div>
       <div class="row"><span>Stats, lines, injuries</span><span>nflverse (CC-BY 4.0)</span></div>
       <div class="row"><span>Live game stats</span><span>ESPN (unofficial feed)</span></div></div></div>`;

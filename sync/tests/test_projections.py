@@ -23,7 +23,8 @@ def test_implied_points_split_the_total_by_the_spread():
     assert P.implied_points(float('nan'), 45.0) == (None, None)
 
 
-@pytest.mark.parametrize('rating, yd, td', [(None, 1.0, 1.0), (5.0, 1.0, 1.0), (0.0, 1.06, 1.048), (10.0, 0.94, 0.952)])
+# 10 is the easiest matchup (best for the player), 0 the hardest
+@pytest.mark.parametrize('rating, yd, td', [(None, 1.0, 1.0), (5.0, 1.0, 1.0), (10.0, 1.06, 1.048), (0.0, 0.94, 0.952)])
 def test_matchup_factors_are_symmetric_around_neutral(rating, yd, td):
     assert P._matchup_factors('WR', rating) == pytest.approx((yd, td))
 
@@ -125,12 +126,13 @@ def test_favorite_runs_more_and_the_market_driver_reports_it(ctx, week7_game):
     assert all(r['drivers']['market_pct'] == 0.0 for r in off.values())
 
 
-def test_harder_matchup_lowers_the_projection(ctx, week7_game):
-    easy = by_id(project(ctx, week7_game))['BUF-WR1']['proj_ppr']
-    ratings = {('2026_07_CHI_BUF', 'BUF-WR1'): 10.0}
-    hard = by_id(P.project_week(ctx, 2026, 7, week7_game, {}, ratings))['BUF-WR1']
-    assert hard['proj_ppr'] < easy
-    assert hard['drivers']['rating'] == 10.0 and hard['drivers']['matchup_pct'] < 0
+def test_matchup_rating_moves_the_projection_the_right_way(ctx, week7_game):
+    neutral = by_id(project(ctx, week7_game))['BUF-WR1']['proj_ppr']
+    hard = by_id(P.project_week(ctx, 2026, 7, week7_game, {}, {('2026_07_CHI_BUF', 'BUF-WR1'): 0.0}))['BUF-WR1']
+    easy = by_id(P.project_week(ctx, 2026, 7, week7_game, {}, {('2026_07_CHI_BUF', 'BUF-WR1'): 10.0}))['BUF-WR1']
+    assert hard['proj_ppr'] < neutral < easy['proj_ppr']
+    assert hard['drivers']['rating'] == 0.0 and hard['drivers']['matchup_pct'] < 0
+    assert easy['drivers']['matchup_pct'] > 0
 
 
 def test_rosters_filter_out_inactive_and_traded_players(ctx, week7_game):

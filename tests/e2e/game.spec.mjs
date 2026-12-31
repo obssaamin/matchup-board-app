@@ -99,3 +99,24 @@ test('an unknown game shows an error, not a blank page', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Could not load this game' })).toBeVisible();
   await expect(page.getByText('game not found')).toBeVisible();
 });
+
+// ---- rating scale: 10 is the easiest matchup (best for the player), 0 the hardest ----------------
+// Seeded offensive ratings run from 0.0 (QB) to 7.0 (RT); see tests/helpers/seed.mjs.
+test('low ratings are colored and labeled hard, high ones favorable', async ({ page }) => {
+  await expect(page.locator('[data-pid="CHI-QB"] .pill')).toHaveText('0.0');
+  await expect(page.locator('[data-pid="CHI-QB"] .pill')).toHaveClass(/\bhard\b/);
+  await expect(page.locator('[data-pid="CHI-RT"] .pill')).toHaveText('7.0');
+  await expect(page.locator('[data-pid="CHI-RT"] .pill')).toHaveClass(/\beasy\b/);
+  await page.locator('[data-pid="CHI-RT"]').click();
+  await expect(page.getByRole('dialog')).toContainText('of 10 · Favorable');
+  await page.keyboard.press('Escape');
+  await page.locator('[data-pid="CHI-QB"]').click();
+  await expect(page.getByRole('dialog')).toContainText('of 10 · Hard');
+});
+
+test('analysis names the lowest rating as the hardest spot', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Analysis' }).click();
+  await expect(page.locator('.gbody')).toContainText('The hardest spot is Williams (QB, 0.0)');
+  await expect(page.locator('.gbody')).toContainText('The best opportunity is');
+  await expect(page.locator('.gbody')).toContainText('10 is the easiest matchup');
+});

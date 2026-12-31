@@ -10,7 +10,7 @@ A projection is a stat line (passing, rushing and receiving) turned into PPR poi
   3. Player skill   Efficiency per opportunity (yards per target, catch rate, yards per carry, touchdown
                     rates, and so on). Small samples are pulled toward the league average for the position.
   4. Context        Touchdowns scale with the team's implied points from the betting market. Yardage efficiency
-                    moves a little with the player's matchup rating (0 to 10, 10 is hardest).
+                    moves a little with the player's matchup rating (0 to 10, 10 is easiest).
   5. Tendency       A small shift for players who have lately been beating or missing their projection
                     (see tendency.py). It changes the points, not the stat line.
 
@@ -274,10 +274,10 @@ def _rates(ws: WeekState, pid: str, grp: str) -> dict:
 
 
 def _matchup_factors(grp: str, rating: float | None) -> tuple[float, float]:
-    """(yardage factor, touchdown factor) from a 0 to 10 matchup rating where 10 is hardest."""
+    """(yardage factor, touchdown factor) from a 0 to 10 matchup rating where 10 is easiest."""
     if rating is None:
         return 1.0, 1.0
-    s = (NEUTRAL_RATING - float(rating)) / NEUTRAL_RATING
+    s = (float(rating) - NEUTRAL_RATING) / NEUTRAL_RATING
     k = MATCHUP_K.get(grp, 0.06)
     return 1.0 + k * s, 1.0 + 0.8 * k * s
 
