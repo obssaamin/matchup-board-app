@@ -39,46 +39,72 @@ async function api(path) {
   return body;
 }
 
+/* ---------- saved responses ---------- */
+// The last good response for each screen is kept in localStorage, so a return visit draws at once and refreshes behind
+// it. Storage can be full, blocked or missing (private modes, embedded views): every access is wrapped, and the app then
+// simply loads from the network as before. Live data (scores, live stats) is never saved.
+const SAVE_PREFIX = 'mb:v1:', SAVE_MAX = 25;
+function saved(path) {
+  try { const raw = localStorage.getItem(SAVE_PREFIX + path); return raw ? JSON.parse(raw).body : null; } catch { return null; }
+}
+function save(path, body) {
+  try {
+    const keys = JSON.parse(localStorage.getItem(SAVE_PREFIX + 'keys') || '[]').filter((k) => k !== path);
+    keys.unshift(path);
+    for (const old of keys.splice(SAVE_MAX)) localStorage.removeItem(SAVE_PREFIX + old);
+    localStorage.setItem(SAVE_PREFIX + path, JSON.stringify({ at: Date.now(), body }));
+    localStorage.setItem(SAVE_PREFIX + 'keys', JSON.stringify(keys));
+  } catch { /* full or blocked: carry on without saving */ }
+}
+const staleText = (e) => `Showing saved data. Could not refresh (${e.message}).`;
+
+/* ---------- skeletons ---------- */
+const bars = (n, cls) => Array.from({ length: n }, () => `<div class="${cls}"></div>`).join('');
+const skeleton = (label, body) => `<div class="skel" aria-busy="true" aria-label="${esc(label)}" role="status">${body}</div>`;
+const homeSkeleton = () => skeleton('Loading games', `<div class="skel-h"></div><div class="skel-day"></div>${bars(4, 'skel-game')}`);
+const listSkeleton = (label, n = 9) => skeleton(label, `<div class="skel-h"></div>${bars(n, 'skel-row')}`);
+const rowsSkeleton = (label, n = 9) => skeleton(label, bars(n, 'skel-row'));
+
 /* ---------- state ---------- */
 const state = { view: 'home', gid: null, tab: 'matchup', swapped: false, sheet: null,
   home: null, match: null, status: null, loading: false, error: null,
-  scores: {}, live: null, livePos: 'ALL', proj: { data: null, week: null, pos: 'ALL', q: '', loading: false, error: null } };
+  refreshing: false, staleNote: null, scores: {}, live: null, livePos: 'ALL', proj: { data: null, week: null, pos: 'ALL', q: '', loading: false, error: null } };
 const $screen = document.getElementById('screen');
 const $sheet = document.getElementById('sheet');
 let token = 0; // ignore responses from navigations that have been replaced
 
 /* ---------- loading ---------- */
-async function loadHome(week) {
-  const t = ++token; state.loading = true; state.error = null; render(true);
+// Draws the saved copy of `path` at once (if any) and then the fresh one. `set(data)` stores a response in state.
+// Returns false if a newer navigation replaced this one, so the caller stops.
+async function fetchInto(path, set, clear) {
+  const t = ++token, copy = saved(path);
+  state.error = null; state.staleNote = null;
+  if (copy) { set(copy); state.loading = false; state.refreshing = true; } else { clear(); state.loading = true; state.refreshing = false; }
+  render(true);
   try {
-    const data = await api('/api/games' + (week ? `?week=${week}` : ''));
-    if (t !== token) return;
-    state.home = data;
-  } catch (e) { if (t === token) state.error = e.message; }
-  if (t !== token) return;
-  state.loading = false; render(true);
+    const data = await api(path);
+    if (t !== token) return false;
+    save(path, data); set(data);
+  } catch (e) {
+    if (t !== token) return false;
+    if (copy) state.staleNote = staleText(e); else state.error = e.message;
+  }
+  state.loading = false; state.refreshing = false; render(!copy);
+  return true;
+}
+
+async function loadHome(week) {
+  const ok = await fetchInto('/api/games' + (week ? `?week=${week}` : ''), (d) => { state.home = d; }, () => { state.home = null; });
+  if (!ok) return;
   if (state.home && state.home.games.some((g) => g.status === 'live')) loadScores(); else scheduleScores();
 }
 async function loadMatch(id) {
-  const t = ++token; state.loading = true; state.error = null; state.match = null; render(true);
-  try {
-    const data = await api('/api/match?game=' + encodeURIComponent(id));
-    if (t !== token) return;
-    state.match = data;
-  } catch (e) { if (t === token) state.error = e.message; }
-  if (t !== token) return;
-  state.loading = false; render(true);
+  const ok = await fetchInto('/api/match?game=' + encodeURIComponent(id), (d) => { state.match = d; }, () => { state.match = null; });
+  if (!ok) return;
   if (state.tab === 'live' && state.match) loadLive(false);
 }
 async function loadPlayer(id, week) {
-  const t = ++token; state.loading = true; state.error = null; state.player = null; render(true);
-  try {
-    const data = await api(`/api/player?id=${encodeURIComponent(id)}${week ? '&week=' + encodeURIComponent(week) : ''}`);
-    if (t !== token) return;
-    state.player = data;
-  } catch (e) { if (t === token) state.error = e.message; }
-  if (t !== token) return;
-  state.loading = false; render(true);
+  await fetchInto(`/api/player?id=${encodeURIComponent(id)}${week ? '&week=' + encodeURIComponent(week) : ''}`, (d) => { state.player = d; }, () => { state.player = null; });
 }
 async function loadStatus() {
   try { state.status = await api('/api/status'); } catch { state.status = { error: true }; }
@@ -88,7 +114,7 @@ async function loadStatus() {
 const TABS = ['matchup', 'proj', 'live', 'stats', 'analysis'];
 function route() {
   const h = decodeURIComponent(location.hash.slice(1) || 'home');
-  state.sheet = null; stopLive(); clearTimeout(scoreTimer);
+  state.sheet = null; state.refreshing = false; state.staleNote = null; stopLive(); clearTimeout(scoreTimer);
   if (h.startsWith('game/')) {
     const [id, tab] = h.slice(5).split('/');
     if (state.gid !== id) { state.gid = id; state.tab = 'matchup'; state.swapped = false; }
@@ -147,22 +173,27 @@ function scheduleLive() {
 
 async function loadProj() {
   const t = ++token, P = state.proj;
-  P.loading = true; P.error = null; render(true);
+  const path = '/api/projections' + (P.week ? `?week=${P.week}` : '');
+  const copy = saved(path);
+  P.error = null; state.staleNote = null;
+  if (copy) { P.data = copy; P.loading = false; state.refreshing = true; } else { P.loading = true; state.refreshing = false; }
+  render(!P.data);
   try {
-    const q = new URLSearchParams();
-    if (P.week) q.set('week', P.week);
-    const data = await api('/api/projections' + (q.toString() ? '?' + q : ''));
+    const data = await api(path);
     if (t !== token) return;
-    P.data = data; P.week = data.week;
-  } catch (e) { if (t === token) P.error = e.message; }
-  if (t !== token) return;
-  P.loading = false; render(false);
+    save(path, data); P.data = data; P.week = data.week;
+  } catch (e) {
+    if (t !== token) return;
+    if (copy) state.staleNote = staleText(e); else P.error = e.message;
+  }
+  P.loading = false; state.refreshing = false; render(false);
 }
 
 /* ---------- views ---------- */
 function stateBox(title, body, retry) {
   return `<div class="state"><h2>${esc(title)}</h2><p>${esc(body)}</p>${retry ? `<button data-retry="${retry === true ? '' : esc(retry)}">Try again</button>` : ''}</div>`;
 }
+const staleNote = () => (state.staleNote ? `<p class="stale-note" role="status">${esc(state.staleNote)}</p>` : '');
 const loadingBox = (what) => `<div class="state"><span class="spin"></span>${esc(what)}</div>`;
 
 function weekLabel(w) {
@@ -173,7 +204,7 @@ function weekLabel(w) {
 function homeView() {
   if (state.error) return stateBox('Could not load games', state.error, true);
   const d = state.home;
-  if (!d) return loadingBox('Loading games…');
+  if (!d) return homeSkeleton();
   if (!d.weeks.length) return stateBox('No games yet', 'The database is empty. Run the sync job (see the README) and reload.');
   const cur = d.weeks.find((w) => w.week === d.week) || d.weeks[0];
   const range = dfmt(cur.first, { month: 'short', day: 'numeric' }) + ' to ' + dfmt(cur.last, { month: 'short', day: 'numeric' });
@@ -206,7 +237,7 @@ function homeView() {
   const updated = state.status && state.status.lastSync ? `Data updated ${ago(state.status.lastSync)}` : '';
   return `<div class="hhead"><div><h1>Games</h1><p>${esc(weekLabel(cur))} · ${range}</p></div>
     <label class="weeksel"><select id="week" aria-label="Select week">${opts}</select>${ICON.down}</label></div>
-    ${state.loading ? loadingBox('Loading…') : ''}
+    ${staleNote()}
     ${groups.map((gr) => `<div class="day">${esc(gr.key)}</div><div class="games">${gr.list.map(card).join('')}</div>`).join('')}
     <div class="foot">${esc(updated)}</div>`;
 }
@@ -553,7 +584,7 @@ function playerView() {
   const back = '<a class="pback" href="#proj">' + ICON.back + 'Players</a>';
   if (state.error) return back + stateBox('Could not load this player', state.error, true);
   const d = state.player;
-  if (!d) return back + loadingBox('Loading player');
+  if (!d) return back + listSkeleton('Loading player');
   const p = d.player, cols = PCOLS[p.grp] || [];
   const games = d.games;
   // older rows (synced before this page existed) may not carry every stat: show a dash instead of a false zero
@@ -626,7 +657,7 @@ function filterProj() {
 function projView() {
   const P = state.proj, d = P.data;
   if (P.error && !d) return stateBox('Could not load projections', P.error, 'proj');
-  if (!d) return loadingBox('Loading projections\u2026');
+  if (!d) return listSkeleton('Loading projections');
   const cur = d.weeks.find((w) => w.week === d.week);
   const opts = d.weeks.map((w) => `<option value="${w.week}"${w.week === d.week ? ' selected' : ''}>${esc(weekLabel(w))}${w.week === d.currentWeek ? ' \u00B7 This week' : ''}</option>`).join('');
   const search = `<input id="psearch" class="search" type="search" placeholder="Search player or team" aria-label="Search player or team" autocomplete="off" value="${esc(P.q)}">`;
@@ -640,8 +671,8 @@ function projView() {
   }).join('');
   return `<div class="hhead"><div><h1>Players</h1><p>${cur ? esc(weekLabel(cur)) : ''} \u00B7 Full PPR</p></div>
     <label class="weeksel"><select id="pweek" aria-label="Select week">${opts}</select>${ICON.down}</label></div>${chips}
-    ${P.loading ? loadingBox('Loading\u2026') : ''}${P.error ? `<p class="warn">${esc(P.error)}</p>` : ''}
-    ${rows}<div class="empty" id="pnone" hidden>${d.players.length ? 'No player or team matches.' : 'No projections for this week yet.'}</div>
+    ${staleNote()}${P.error ? `<p class="warn">${esc(P.error)}</p>` : ''}
+    ${P.loading && d.week !== P.week ? rowsSkeleton('Loading projections') : rows}<div class="empty" id="pnone" hidden>${d.players.length ? 'No player or team matches.' : 'No projections for this week yet.'}</div>
     <p class="empty">Top 80 by projected points; search to find anyone else. The colored badge is the 0 to 10 matchup rating (10 is the easiest matchup). Each projection combines recent usage, player efficiency, the betting line, that rating, recent boom/bust history and (RB, WR) usage trends. Kickers and D/ST use the betting line and recent team form.</p>`;
 }
 
@@ -650,7 +681,7 @@ const nameSize = (s) => (s.length >= 10 ? 'xxxl' : s.length >= 9 ? 'xxl' : s.len
 function gameView() {
   if (state.error) return `<div class="ghead"><div class="gtop"><a class="back" href="#home" aria-label="Back to games">${ICON.back}</a></div></div>` + stateBox('Could not load this game', state.error, true);
   const m = state.match;
-  if (!m) return `<div class="ghead"><div class="gtop"><a class="back" href="#home" aria-label="Back to games">${ICON.back}</a></div></div>` + loadingBox('Loading matchup…');
+  if (!m) return `<div class="ghead"><div class="gtop"><a class="back" href="#home" aria-label="Back to games">${ICON.back}</a></div></div>` + skeleton('Loading matchup', `<div class="skel-h"></div><div class="skel-tabs"></div>${bars(8, 'skel-row')}`);
   const v = view(m), g = v.g;
   const when = g.status === 'final' && g.away.score !== null ? `Final · ${esc(g.away.abbr)} ${g.away.score}, ${esc(g.home.abbr)} ${g.home.score}`
     : dfmt(g.kickoff, { weekday: 'short', month: 'short', day: 'numeric' }) + ' · ' + tfmt(g.kickoff);
@@ -666,7 +697,7 @@ function gameView() {
       <div class="side r"><div><div class="tn ${nameSize(v.defTeam.nick)}">${esc(v.defTeam.nick)}</div><div class="un d">Defense</div></div>${logo(v.defTeam)}</div>
     </div>
     <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${state.tab === k}">${l}${k === 'live' && g.status === 'live' ? '<i class="dot" title="Game in progress"></i>' : ''}</button>`).join('')}</div>
-  </div><div class="gbody">${body}</div>`;
+  </div><div class="gbody">${staleNote()}${body}</div>`;
 }
 
 function prefsView() {
@@ -705,7 +736,7 @@ function sheetView() {
 
 /* ---------- render ---------- */
 function render(reset) {
-  $screen.innerHTML = state.view === 'game' ? gameView() : state.view === 'prefs' ? prefsView() : state.view === 'proj' ? projView() : state.view === 'player' ? playerView() : homeView();
+  $screen.innerHTML = (state.refreshing ? '<div class="refreshing" role="status" aria-label="Updating"></div>' : '') + (state.view === 'game' ? gameView() : state.view === 'prefs' ? prefsView() : state.view === 'proj' ? projView() : state.view === 'player' ? playerView() : homeView());
   const here = state.view === 'prefs' ? 'prefs' : state.view === 'proj' || state.view === 'player' ? 'proj' : 'home';
   for (const k of ['home', 'proj', 'prefs']) {
     const a = document.getElementById('nav-' + k);
