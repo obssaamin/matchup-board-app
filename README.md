@@ -83,9 +83,13 @@ carries and attempts is multiplied by his **efficiency** (yards per target, catc
 pulled toward the league average when the sample is small). The **matchup rating** then nudges yardage and touchdown
 rates by up to about 6 percent. Players ruled out are dropped and their share goes to teammates. Before Friday's official
   designations, a player who has missed two or more games stays out unless the
+<<<<<<< HEAD
   practice report says otherwise, and one who missed only the last game is listed as questionable (`sync/availability.py`). A player who has missed two or
   more games and is no longer a depth chart starter is not projected unless he practices fully. In upcoming games the
   next man on the depth chart replaces a ruled-out starter on the Matchup tab. Questionable (93 percent)
+=======
+  practice report says otherwise, and one who missed only the last game is listed as questionable (`sync/availability.py`). Questionable (93 percent)
+>>>>>>> 968774b01a4d4829da76cf0b88747f6281def19d
 and doubtful (25 percent) are weighted. A small **boom/bust** shift is then added for players who have lately beaten or
 missed their projection (last 8 games, about 11 percent of the average miss, usually under a point; see `sync/tendency.py`). Each projection has a floor and ceiling (about the 20th and 80th percentile) and a
 confidence label.

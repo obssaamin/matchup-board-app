@@ -482,7 +482,11 @@ const PCOLS = {
 };
 PCOLS.TE = PCOLS.WR;
 function playerView() {
+<<<<<<< HEAD
   const back = '<a class="pback" href="#proj">' + ICON.back + 'Players</a>';
+=======
+  const back = '<a class="pback" href="#proj">' + ICON.back + 'Projections</a>';
+>>>>>>> 968774b01a4d4829da76cf0b88747f6281def19d
   if (state.error) return back + stateBox('Could not load this player', state.error, true);
   const d = state.player;
   if (!d) return back + loadingBox('Loading player');
