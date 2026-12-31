@@ -11,6 +11,8 @@ report and betting lines), then compared with the real PPR points. Four versions
   neutral          usage x efficiency model, ignoring the betting market and the matchup rating
   + market         adds the spread and total
   + matchup        adds the 0 to 10 matchup rating (needs DATABASE_URL, the ratings come from the sync)
+  + tendency       adds boom/bust history
+  + usage          adds the RB and WR usage signals; this is what the app shows
 
 Players who were projected but did not play count as zero, because a real lineup decision has the same risk.
 """
@@ -26,6 +28,8 @@ import pandas as pd
 import nflreadpy as nfl
 
 from projections import Context, ppr_points, project_week, week_state  # noqa: F401  (ppr_points re-exported for notebooks)
+from tendency import Tendency
+from usage import Usage
 
 
 def corr(a, b) -> float:
@@ -68,6 +72,10 @@ def run(season: int, from_week: int) -> None:
     actual = ctx.h[ctx.h['season'] == season].set_index(['week', 'player_id'])['fantasy_points_ppr']
     hist = ctx.h
 
+    tendency = Tendency(ctx, sched, inj)
+    years = [season - 1, season]
+    usage = Usage(ps, nfl.load_snap_counts(seasons=years).to_pandas(), nfl.load_ff_opportunity(seasons=years).to_pandas(),
+                  nfl.load_rosters(seasons=years).to_pandas())
     recs = []
     for wk in range(from_week, last_week + 1):
         games = cur_games[cur_games['week'] == wk]
@@ -80,8 +88,11 @@ def run(season: int, from_week: int) -> None:
             'neutral': project_week(ctx, season, wk, games, injuries, ratings, market=False, matchup=False, state=st),
             'market': project_week(ctx, season, wk, games, injuries, ratings, market=True, matchup=False, state=st),
             'matchup': project_week(ctx, season, wk, games, injuries, ratings, market=True, matchup=True, state=st) if ratings else [],
+            'tendency': project_week(ctx, season, wk, games, injuries, ratings, state=st, tendency=tendency.before(season, wk)),
         }
-        full = {r['player_id']: r for r in runs['matchup' if ratings else 'market']}
+        runs['usage'] = project_week(ctx, season, wk, games, injuries, ratings, state=st, tendency=tendency.before(season, wk))
+        usage.apply(runs['usage'], season, wk)
+        full = {r['player_id']: r for r in runs['usage']}
         by = {k: {r['player_id']: r for r in v} for k, v in runs.items()}
         past = hist[(hist['tix'] < season * 100 + wk) & (hist['season'] == season)]
         avg = past.groupby('player_id')['fantasy_points_ppr'].mean()
@@ -89,18 +100,18 @@ def run(season: int, from_week: int) -> None:
             row = {'week': wk, 'player_id': pid, 'name': r['name'], 'grp': r['grp'], 'team': r['team'],
                    'actual': float(actual.get((wk, pid), 0.0)), 'season_avg': float(avg.get(pid, np.nan)),
                    'floor': r['floor_ppr'], 'ceil': r['ceil_ppr'], 'rating': r['drivers']['rating'], 'conf': r['confidence']}
-            for k in ('neutral', 'market', 'matchup'):
+            for k in ('neutral', 'market', 'matchup', 'tendency', 'usage'):
                 row[k] = by[k][pid]['proj_ppr'] if pid in by[k] else np.nan
             recs.append(row)
     df = pd.DataFrame(recs)
     if df.empty:
         print('No projections to evaluate')
         return
-    top = 'matchup' if ratings else 'market'
+    top = 'usage'
     df = df[df[top] >= 4.0].copy()
     print(f'\nWeeks {from_week}-{last_week}: {len(df):,} player-games projected at 4.0+ PPR\n')
 
-    models = [('season avg', 'season_avg'), ('neutral', 'neutral'), ('+ market', 'market')] + ([('+ matchup', 'matchup')] if ratings else [])
+    models = [('season avg', 'season_avg'), ('neutral', 'neutral'), ('+ market', 'market')] + ([('+ matchup', 'matchup')] if ratings else []) + [('+ tendency', 'tendency'), ('+ usage', 'usage')]
     ev = df.dropna(subset=['season_avg'] + [m for _, m in models])
     print(f'Comparison on {len(ev):,} player-games that every version projected')
     lines = []

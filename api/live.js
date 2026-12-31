@@ -24,7 +24,7 @@ export default async function handler(req, res) {
          from projections pr
          left join players p on p.player_id = pr.player_id
          left join player_games pg on pg.player_id = pr.player_id and pg.season = $2 and pg.week = $3
-        where pr.game_id = $1`, [id, g.season, g.week])).rows;
+        where pr.game_id = $1 and pr.grp in ('QB', 'RB', 'WR', 'TE')`, [id, g.season, g.week])).rows;
     const projBy = Object.fromEntries(proj.map((r) => [r.player_id, r]));
     const projFor = (r) => (r ? { ppr: Number(r.proj_ppr), floor: Number(r.floor_ppr), ceil: Number(r.ceil_ppr), line: r.proj } : null);
 

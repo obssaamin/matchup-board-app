@@ -82,7 +82,8 @@ high totals pass more) and scales touchdowns by the team's implied points. Each 
 carries and attempts is multiplied by his **efficiency** (yards per target, catch rate, yards per carry, touchdown rates,
 pulled toward the league average when the sample is small). The **matchup rating** then nudges yardage and touchdown
 rates by up to about 6 percent. Players ruled out are dropped and their share goes to teammates. Questionable (93 percent)
-and doubtful (25 percent) are weighted. Each projection has a floor and ceiling (about the 20th and 80th percentile) and a
+and doubtful (25 percent) are weighted. A small **boom/bust** shift is then added for players who have lately beaten or
+missed their projection (last 8 games, about 11 percent of the average miss, usually under a point; see `sync/tendency.py`). Each projection has a floor and ceiling (about the 20th and 80th percentile) and a
 confidence label.
 
 Past games keep the projection they had before kickoff, so you can compare a projection with the result.
@@ -110,6 +111,20 @@ players projected at 4 or more points):
   game-time inactives that are not on the injury report yet. Re-run the sync after inactives post.
 - Betting lines come from nflverse's schedule feed. How often it updates its lines is not documented, so check
   `spread_line` in the `games` table close to kickoff before trusting a late move.
+
+## RB and WR usage signals
+
+See `sync/usage.py`. A correction of at most 3 points (typically about 0.5) from snap share and, for RBs, the trend in snaps
+and touches; for WRs, expected fantasy points from recent opportunity and air-yards share. The gain is small: on 2026
+mean absolute error moved 5.45 to 5.45 for RBs and 5.38 to 5.35 for WRs, and the features were chosen with 2026 in view,
+so even that is likely optimistic. `python sync/usage.py` re-fits and prints the weights.
+
+## Kickers and D/ST
+
+See `sync/kdst.py`. Two small linear models fitted on 2023-2025: kickers mostly follow their team's implied points, D/ST
+the opponent's implied points plus recent sacks and giveaways. Scoring is the common ESPN default, listed in that file.
+On 2026 (held out): D/ST mean absolute error 3.78 against 4.10 for a season average; kickers 3.67 against 3.82. Kickers
+are close to unpredictable. `python sync/kdst.py` re-fits and prints the constants.
 
 ## Live fantasy stats
 
@@ -162,7 +177,7 @@ Change them and run the sync with `--force`.
 
 - Player photos. nflverse links to NFL-owned headshots, so they are left out. Avatars show initials.
 - Settings. The page is a placeholder.
-- Kickers, defenses and individual defensive players in fantasy projections, and league-specific scoring (the app is full PPR only).
+- Individual defensive players in fantasy projections, live scoring for kickers and D/ST, and league-specific scoring.
 - Notifications. Live data only updates while the app is open.
 
 ## Credits
