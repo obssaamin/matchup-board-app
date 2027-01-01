@@ -65,6 +65,13 @@ function rememberSide(gid, swapped) {
   if (swapped) sides.unshift(gid);
   setPref('sides', sides.slice(0, SIDES_MAX));
 }
+function forgetSaved(prefix) {
+  try {
+    const keys = JSON.parse(localStorage.getItem(SAVE_PREFIX + 'keys') || '[]');
+    for (const k of keys.filter((k) => k.startsWith(prefix))) localStorage.removeItem(SAVE_PREFIX + k);
+    localStorage.setItem(SAVE_PREFIX + 'keys', JSON.stringify(keys.filter((k) => !k.startsWith(prefix))));
+  } catch { /* blocked */ }
+}
 const staleText = (e) => `Showing saved data. Could not refresh (${e.message}).`;
 
 /* ---------- skeletons ---------- */
@@ -765,7 +772,14 @@ function prefsView() {
   const s = state.status;
   const sync = !s ? 'Checking…' : s.error ? 'Unavailable' : s.lastSync ? `${ago(s.lastSync)} (${dfmt(s.lastSync, { month: 'short', day: 'numeric' })} ${tfmt(s.lastSync)})` : 'Never';
   const sum = s && s.summary ? s.summary : null;
+  const c = LU.conn;
+  const league = c ? `<div class="row"><span>League</span><span>${esc(c.league.name)}</span></div>
+      <div class="row"><span>Team</span><span>${esc(c.teamName || (LU.data && LU.data.team && LU.data.team.name) || `Team ${c.rosterId}`)}</span></div>
+      <div class="row"><span>Sleeper user</span><span>${esc(c.username || '')}</span></div>
+      <div class="row"><span></span><button class="link" data-lu-disconnect>Disconnect league</button></div>`
+    : '<p>Not connected. <a href="#lineup">Connect on the Lineup tab</a></p>';
   return `<div class="prefs"><h1>Settings</h1>
+    <div class="card"><h2>Fantasy league</h2>${league}</div>
     <div class="card"><h2>Coming soon</h2><p>Notifications, favorite teams and display options will live here. Nothing to configure yet.</p></div>
     <div class="card"><h2>Data</h2>
       <div class="row"><span>Last sync</span><span>${esc(sync)}</span></div>
@@ -810,6 +824,12 @@ function scheduleLineup() {
   }, LINEUP_REFRESH_MS);
 }
 
+// Forget the connected league on this device (the username stays filled in for reconnecting).
+function disconnectLeague() {
+  LU.conn = null; LU.data = null; LU.leagues = null; LU.teams = null; LU.formError = null; state.error = null;
+  setPref('sleeper', null); forgetSaved('/api/lineup'); clearTimeout(lineupTimer);
+}
+
 async function findLeagues(name) {
   LU.username = name; LU.formError = null; LU.leagues = null; LU.teams = null;
   if (!name) { LU.formError = 'Enter your Sleeper username.'; return render(false); }
@@ -822,10 +842,10 @@ async function findLeagues(name) {
   LU.busy = false; render(false);
 }
 async function lineupClick(el) {
-  if (el.hasAttribute('data-lu-change')) {
-    LU.conn = null; LU.data = null; LU.leagues = null; LU.teams = null; LU.formError = null;
-    setPref('sleeper', null); clearTimeout(lineupTimer); render(true);
-    const box = document.getElementById('sleeper-user'); if (box) box.focus();
+  if (el.hasAttribute('data-lu-change') || el.hasAttribute('data-lu-disconnect')) {
+    disconnectLeague();
+    render(el.hasAttribute('data-lu-change'));
+    const box = el.hasAttribute('data-lu-change') && document.getElementById('sleeper-user'); if (box) box.focus();
     return;
   }
   if (el.dataset.luLeague) {
@@ -835,7 +855,9 @@ async function lineupClick(el) {
     return;
   }
   if (el.dataset.luRoster) {
-    LU.conn = { username: LU.username, userId: LU.user && LU.user.id, league: { id: LU.league.id, name: LU.league.name }, rosterId: Number(el.dataset.luRoster) };
+    const team = (LU.teams || []).find((t) => String(t.rosterId) === el.dataset.luRoster);
+    LU.conn = { username: LU.username, userId: LU.user && LU.user.id, league: { id: LU.league.id, name: LU.league.name },
+      rosterId: Number(el.dataset.luRoster), teamName: team ? team.name : null };
     setPref('sleeper', LU.conn);
     LU.leagues = null; LU.teams = null;
     loadLineup();
@@ -881,7 +903,8 @@ function luRow(p, week) {
 
 function lineupView() {
   if (!LU.conn) return connectView();
-  if (state.error && !LU.data) return `<div class="hhead"><div><h1>Lineup</h1><p>${esc(LU.conn.league.name)}</p></div></div>` + stateBox('Could not load your lineup', state.error, 'lineup');
+  if (state.error && !LU.data) return `<div class="hhead"><div><h1>Lineup</h1><p>${esc(LU.conn.league.name)}</p></div></div>` + stateBox('Could not load your lineup', state.error, 'lineup')
+    + '<div class="lu-err-actions"><button class="link" data-lu-change>Change league</button></div>';
   const d = LU.data;
   if (!d) return listSkeleton('Loading your lineup');
   const t = d.team, o = d.opponent, tot = d.totals;
@@ -942,7 +965,7 @@ document.addEventListener('error', (e) => {
 }, true);
 document.addEventListener('click', (e) => {
   if (e.target === $sheet) { state.sheet = null; sheetView(); return; }
-  const lu = e.target.closest('[data-lu-league],[data-lu-roster],[data-lu-change]');
+  const lu = e.target.closest('[data-lu-league],[data-lu-roster],[data-lu-change],[data-lu-disconnect]');
   if (lu) return lineupClick(lu);
   const t = e.target.closest('[data-tab],#swap,[data-pid],[data-close],[data-retry],[data-lpos],[data-ppos]');
   if (!t) return;

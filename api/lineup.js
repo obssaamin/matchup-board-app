@@ -12,6 +12,22 @@ const OUT = new Set(['Out', 'IR', 'PUP', 'Sus', 'NA']);
 const GAME_HOURS = 3.2;
 const r1 = (n) => Math.round(n * 10) / 10;
 
+// The Sleeper id mapping arrives with the sync (sync/sleeper.py). Until the first sync after an upgrade it may be
+// missing or empty; say so plainly instead of failing with a database error.
+class NotLoaded extends Error {}
+const NOT_LOADED = "Sleeper player data isn't loaded yet. It arrives with the next data sync (or run the Sync NFL data workflow now). Try again after that.";
+async function sleeperPlayers(pool, ids) {
+  let rows;
+  try {
+    rows = (await pool.query('select sleeper_id, gsis_id, full_name, position, team, injury_status from sleeper_players where sleeper_id = any($1)', [ids])).rows;
+  } catch (e) {
+    if (e.code === '42P01') throw new NotLoaded();        // undefined_table
+    throw e;
+  }
+  if (!rows.length && !(await pool.query('select exists (select 1 from sleeper_players) as any')).rows[0].any) throw new NotLoaded();
+  return rows;
+}
+
 export default async function handler(req, res) {
   const q = params(req);
   const user = q.get('user'), league = q.get('league'), roster = q.get('roster'), wk = q.get('week');
@@ -26,6 +42,7 @@ export default async function handler(req, res) {
     return await lineup(res, pool, season, league, roster === null ? null : Number(roster), wk);
   } catch (e) {
     if (e instanceof SleeperError) return send(res, 502, { error: `${e.message}. Try again in a moment.` });
+    if (e instanceof NotLoaded) return send(res, 503, { error: NOT_LOADED });
     console.error(e);
     send(res, 500, { error: 'Could not load the lineup.' });
   }
@@ -66,7 +83,7 @@ async function lineup(res, pool, season, leagueId, rosterId, wk) {
 
   // ---- everything we know about every player on both rosters
   const ids = [...new Set([mine, opp].filter(Boolean).flatMap((r) => [...(r.players || []), ...(r.starters || [])]).filter((x) => x && x !== '0').map(String))];
-  const sp = ids.length ? (await pool.query('select sleeper_id, gsis_id, full_name, position, team, injury_status from sleeper_players where sleeper_id = any($1)', [ids])).rows : [];
+  const sp = ids.length ? await sleeperPlayers(pool, ids) : [];
   const bySleeper = Object.fromEntries(sp.map((r) => [r.sleeper_id, r]));
   const ours = [...new Set(sp.map((r) => r.gsis_id).filter(Boolean))];
   const [proj, games, inj, known] = await Promise.all([

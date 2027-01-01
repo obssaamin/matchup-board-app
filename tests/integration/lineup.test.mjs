@@ -95,4 +95,17 @@ describe('integration: Sleeper lineup', { skip }, () => {
     assert.equal((await s.get('/api/lineup?league=123')).status, 404);
     assert.equal((await s.get('/api/lineup?league=9001&roster=9')).status, 404);
   });
+
+  // keep last: drops the table the tests above use
+  test('before the first sync after the upgrade, the lineup explains instead of failing', async () => {
+    const pg = (await import('pg')).default;
+    const c = new pg.Client({ connectionString: process.env.DATABASE_URL_TEST });
+    await c.connect();
+    await c.query('drop table sleeper_players');
+    await c.end();
+    const r = await s.get('/api/lineup?league=9001&roster=1');
+    assert.equal(r.status, 503);
+    assert.match(r.json.error, /^Sleeper player data isn't loaded yet\./);
+    assert.equal((await s.get('/api/lineup?league=9001')).status, 200, 'the team list still loads');
+  });
 });
