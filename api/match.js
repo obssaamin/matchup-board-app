@@ -20,7 +20,7 @@ export default async function handler(req, res) {
     const lineup = (await pool.query(
       `select l.team, l.side, l.pos_abb, l.pos_slot, l.grp, l.formation, l.sort_order, l.starter, l.player_id,
               coalesce(p.full_name, l.player_id) as full_name, coalesce(p.last_name, l.player_id) as last_name, to_jsonb(p)->>'headshot_url' as photo,
-              r.rating, r.faces_player_id
+              p.jersey_number, r.rating, r.faces_player_id
          from lineups l
          left join players p on p.player_id = l.player_id
          left join ratings r on r.game_id = l.game_id and r.team = l.team and r.side = l.side and r.player_id = l.player_id
@@ -81,13 +81,49 @@ export default async function handler(req, res) {
       if (!t) continue;
       if (r.side === 'def' && r.starter) t.formation = r.formation;
       t[r.side].push({
-        id: r.player_id, name: r.last_name, full: r.full_name, photo: r.photo, pos: r.pos_abb, grp: r.grp, slot: r.pos_slot,
+        id: r.player_id, name: r.last_name, full: r.full_name, number: r.jersey_number, photo: r.photo, pos: r.pos_abb, grp: r.grp, slot: r.pos_slot,
         order: r.sort_order, starter: r.starter, rating: r.rating === null ? null : Number(r.rating),
         faces: r.faces_player_id, injury: injury[r.player_id] || null, games: recent[r.player_id] || [],
       });
     }
 
     for (const { team: t, ...p } of special) (teams[t].st ||= []).push({ ...p, pos: p.grp === 'DST' ? 'D/ST' : 'K', injury: injury[p.id] || null, games: recent[p.id] || [] });
+
+    // What each defense in this game has allowed lately to the offensive role it will face, for the Analysis tab:
+    // per-game averages over its last five games before this one, beside the league's average for the same role.
+    // Roles come from the depth chart each past game was rated with.
+    const allowedRows = (await pool.query(
+      `with roles as (
+         -- number the receivers (backs, tight ends) before joining stats, so a No. 1 without a line is not replaced
+         select game_id, team, player_id,
+                pos_abb || case when pos_abb = 'QB' then ''
+                  else (row_number() over (partition by game_id, team, pos_abb order by sort_order, pos_slot))::text end as role
+           from lineups where side = 'off' and pos_abb in ('QB', 'RB', 'WR', 'TE')),
+       lines as (
+         select pg.opponent as def, pg.week, l.role,
+                coalesce((pg.stats->>'ppr')::numeric, 0) as ppr, coalesce((pg.stats->>'pyd')::numeric, 0) as pyd,
+                coalesce((pg.stats->>'sk')::numeric, 0) as sk,
+                coalesce((pg.stats->>'ryd')::numeric, 0) + coalesce((pg.stats->>'recyd')::numeric, 0) as yds
+           from roles l
+           join games gm on gm.game_id = l.game_id
+           join player_games pg on pg.player_id = l.player_id and pg.season = gm.season and pg.week = gm.week
+          where gm.season = $1 and gm.week < $2),
+       recent as (select *, row_number() over (partition by def, role order by week desc) as rn from lines),
+       league as (select role, avg(ppr) as ppr, avg(pyd) as pyd, avg(sk) as sk, avg(yds) as yds from lines group by role)
+       select r.def, r.role, count(*) as games, avg(r.ppr) as ppr, avg(r.pyd) as pyd, avg(r.sk) as sk, avg(r.yds) as yds,
+              lg.ppr as lg_ppr, lg.pyd as lg_pyd, lg.sk as lg_sk, lg.yds as lg_yds
+         from recent r join league lg using (role)
+        where r.rn <= 5 and r.def = any($3) and r.role in ('QB', 'RB1', 'WR1', 'WR2', 'TE1')
+        group by r.def, r.role, lg.ppr, lg.pyd, lg.sk, lg.yds`, [g.season, g.week, [g.away_team, g.home_team]])).rows;
+    const allowed = {};
+    const r1 = (n) => Math.round(Number(n) * 10) / 10;
+    for (const r of allowedRows) {
+      const keys = r.role === 'QB' ? ['ppr', 'pyd', 'sk'] : ['ppr', 'yds'];
+      (allowed[r.def] ||= {})[r.role] = {
+        games: Number(r.games), ...Object.fromEntries(keys.map((k) => [k, r1(r[k])])),
+        lg: Object.fromEntries(keys.map((k) => [k, r1(r[`lg_${k}`])])),
+      };
+    }
 
     // actual PPR is only trusted when stats for this team have been loaded (nflverse posts them overnight)
     const final = g.status === 'final';
@@ -110,7 +146,7 @@ export default async function handler(req, res) {
         market: market(g), hasLive: !!g.espn_id,
         away: { ...team(g, 'a'), score: g.away_score }, home: { ...team(g, 'h'), score: g.home_score },
       },
-      teams, projections,
+      teams, projections, allowed,
     });
   } catch (e) {
     console.error(e);

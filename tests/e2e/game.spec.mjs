@@ -10,7 +10,7 @@ test('field shows both lineups and a player sheet opens and closes', async ({ pa
   await expect(page.locator('.side').first()).toContainText('Bears');
   await expect(page.locator('.side').first()).toContainText('Offense');
   const qb = page.locator('[data-pid="CHI-QB"]');
-  await expect(qb).toHaveAttribute('aria-label', /Williams, QB, matchup rating \d+\.\d/);
+  await expect(qb).toHaveAttribute('aria-label', /Williams, number 18, QB, matchup rating \d+\.\d/);
   await qb.click();
   const sheet = page.getByRole('dialog', { name: 'Caleb Williams details' });
   await expect(sheet).toBeVisible();
@@ -81,7 +81,7 @@ test('stats and analysis tabs render for every starter', async ({ page }) => {
   await page.getByRole('tab', { name: 'Stats' }).click();
   await expect(page.locator('details.srow').first()).toHaveAttribute('open', '');
   await page.getByRole('tab', { name: 'Analysis' }).click();
-  await expect(page.locator('.pair').first()).toContainText('Quarterback vs pass rush');
+  await expect(page.locator('.pair', { hasText: 'Quarterback vs pass rush' })).toBeVisible();
 });
 
 test('deep links open the right tab and back returns home', async ({ page }) => {
@@ -114,7 +114,59 @@ test('low ratings are colored and labeled hard, high ones favorable', async ({ p
 
 test('analysis names the lowest rating as the hardest spot', async ({ page }) => {
   await page.getByRole('tab', { name: 'Analysis' }).click();
-  await expect(page.locator('.gbody')).toContainText('The hardest spot is Williams (QB, 0.0)');
-  await expect(page.locator('.gbody')).toContainText('The best opportunity is');
+  await expect(page.locator('.summary')).toContainText('Williams (QB, 0.0)');
   await expect(page.locator('.gbody')).toContainText('10 is the easiest matchup');
+});
+
+// ---- jersey numbers on the matchup tab --------------------------------------------------------
+test('names on the field and in the player sheet carry the jersey number', async ({ page }) => {
+  await expect(page.locator('[data-pid="CHI-QB"] .nm')).toHaveText('Williams #18');
+  await expect(page.locator('[data-pid="BUF-MLB"] .num')).toHaveText('#50');
+  await expect(page.locator('[data-pid="CHI-TE"] .nm')).toHaveText('TE');          // no number on file: nothing shown
+  await expect(page.locator('.field')).not.toContainText('#null');
+  await page.locator('[data-pid="CHI-QB"]').click();
+  await expect(page.getByRole('dialog', { name: 'Caleb Williams details' }).getByRole('heading')).toHaveText('Caleb Williams #18');
+});
+
+test('jersey numbers stay fully visible on a narrow phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const clipped = await page.locator('.field .num').evaluateAll((els) => els.filter((el) => {
+    const n = el.getBoundingClientRect(), b = el.closest('.pl').getBoundingClientRect();
+    return !n.width || el.scrollWidth > el.clientWidth || n.left < b.left - 1 || n.right > b.right + 1;
+  }).length);
+  expect(clipped).toBe(0);
+  expect(await page.locator('.field .num').count()).toBeGreaterThan(15);
+});
+
+test('ratings on the crowded line of scrimmage stay level', async ({ page }) => {
+  const tops = await page.locator('.field .rows').first().locator('.prow').last().locator('.pill').evaluateAll(
+    (els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+  expect(tops.length).toBeGreaterThan(6);
+  expect(new Set(tops).size).toBe(1);
+});
+
+// ---- analysis sentences ------------------------------------------------------------------------
+test('analysis reads the same after a reload and differently for another game', async ({ page }) => {
+  const read = async () => {
+    await expect(page.locator('.pair').first()).toBeVisible();
+    return page.locator('.summary p, .pair > p').allTextContents();
+  };
+  await page.getByRole('tab', { name: 'Analysis' }).click();
+  const first = await read();
+  await page.reload();
+  expect(await read()).toEqual(first);
+  await page.goto(`/#game/${FINAL_GAME}/analysis`);
+  await expect(page.locator('.summary')).toContainText('Patriots');
+  expect(await read()).not.toEqual(first);
+});
+
+test('analysis leads with the biggest rating gap', async ({ page }) => {
+  await page.getByRole('tab', { name: 'Analysis' }).click();
+  await expect(page.locator('.pair').first()).toBeVisible();
+  const gaps = await page.locator('.pair').evaluateAll((els) => els.map((el) => {
+    const [a, b] = [...el.querySelectorAll('.pill')].map((x) => Number(x.textContent));
+    return Math.round(Math.abs(a - b) * 10) / 10;
+  }));
+  expect(gaps.length).toBeGreaterThan(3);
+  expect(gaps).toEqual([...gaps].sort((x, y) => y - x));
 });

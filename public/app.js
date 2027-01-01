@@ -359,9 +359,10 @@ function avatar(p, size, unit) {
 }
 function playerBtn(p, unit) {
   const ini = p.name.replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase();
-  return `<button class="pl ${unit}" data-pid="${esc(p.id)}" aria-label="${esc(p.name)}, ${esc(p.pos)}, matchup rating ${p.rating === null ? 'not available' : f1(p.rating)}">
+  const no = p.number === null || p.number === undefined ? null : p.number;     // not every player has one on file
+  return `<button class="pl ${unit}" data-pid="${esc(p.id)}" aria-label="${esc(p.name)}, ${no === null ? '' : `number ${esc(no)}, `}${esc(p.pos)}, matchup rating ${p.rating === null ? 'not available' : f1(p.rating)}">
     <span class="av">${esc(ini)}${face(p)}${p.injury ? `<i class="inj ${esc(p.injury.status.toLowerCase())}"></i>` : ''}</span>
-    <span class="nm">${esc(p.name)}</span><span class="ps">${esc(p.pos)}</span>${pill(p.rating)}</button>`;
+    <span class="nm"><span class="last">${esc(p.name)}</span>${no === null ? '' : ` <span class="num">#${esc(no)}</span>`}</span><span class="ps">${esc(p.pos)}</span>${pill(p.rating)}</button>`;
 }
 
 function fieldView(v) {
@@ -459,57 +460,41 @@ function statsView(v) {
 }
 
 /* ---- analysis ---- */
-function pairText(kind, o, d, vd) {
-  const T = {
-    qb: { hard: `${d.name} is the most disruptive rusher on this front. Expect pressure and shorter drops for ${o.name}.`,
-      mid: `${o.name} should get a workable pocket, with ${d.name} the main threat on passing downs.`,
-      easy: `${o.name} grades well here. ${d.name} leads the rush, but the front is unlikely to take over.` },
-    wr: { hard: `${d.name} is a tough cover for ${o.name}. Look for scheme help and targets going elsewhere.`,
-      mid: `${o.name} and ${d.name} are evenly matched on outside routes.`,
-      easy: `${o.name} grades above ${d.name} in this matchup, so expect targets to be steered this way.` },
-    rb: { hard: `${d.name} fills gaps quickly. Yards for ${o.name} will be hard to come by between the tackles.`,
-      mid: `${o.name} should find some room, with ${d.name} the key run defender.`,
-      easy: `${o.name} has a favorable matchup against ${d.name}, which points to a heavier run share.` },
-    te: { hard: `${d.name} makes ${o.name} a secondary option in the passing game.`,
-      mid: `${o.name} and ${d.name} are close. Expect a few contested targets over the middle.`,
-      easy: `${o.name} has the better of ${d.name}. A good target on third down.` },
-    ol: { hard: 'The defensive front grades well against this line. Protection and run lanes will need help from the scheme.',
-      mid: 'Line and front are close to even. Snap-by-snap execution decides this one.',
-      easy: 'The line grades well against this front. Clean pockets and open run lanes are likely.' },
-  };
-  return T[kind][vd];
-}
 function analysisView(v) {
   const rated = (a) => a.filter((p) => p.rating !== null);
   const oAvg = avg(rated(v.off).map((p) => p.rating)), dAvg = avg(rated(v.defStart).map((p) => p.rating));
-  const sorted = [...rated(v.off)].sort((a, b) => a.rating - b.rating);   // hardest (lowest) first
-  const worst = sorted[0], best = sorted[sorted.length - 1];
   const meter = (r) => `var(--${rcls(r)})`;
   const oc = (title, val, txt) => `<div class="ocard"><h3>${title}</h3><div class="big">${f1(val)}</div><div class="meter"><i style="width:${val * 10}%;background:${meter(val)}"></i></div><p>${txt}</p></div>`;
   const get = (pos, i = 0) => pickBy(v.off, pos)[i];
   const ol = v.off.filter((p) => p.grp === 'OL'), dl = v.defStart.filter((p) => p.grp === 'DL');
-  const mk = (kind, label, o) => (o ? { kind, label, o, d: v.byId[o.faces] } : null);
-  const pairs = [mk('qb', 'Quarterback vs pass rush', get('QB')), mk('wr', 'Wide receiver 1 vs corner', get('WR', 0)), mk('wr', 'Wide receiver 2 vs corner', get('WR', 1)),
-    mk('rb', 'Running back vs linebacker', get('RB')), mk('te', 'Tight end vs coverage', get('TE'))].filter((x) => x && x.d);
-  if (ol.length && dl.length) pairs.push({ kind: 'ol', label: 'Offensive line vs defensive front',
-    o: { name: 'Offensive line', pos: 'OL', rating: avg(rated(ol).map((p) => p.rating)), group: true },
-    d: { name: dl.length === 3 ? 'Front three' : 'Front four', pos: 'DL', rating: avg(rated(dl).map((p) => p.rating)), group: true } });
+  const mk = (kind, role, label, o) => (o && v.byId[o.faces] ? { kind, role, label, o, d: v.byId[o.faces] } : null);
+  const matchups = [mk('qb', 'QB', 'Quarterback vs pass rush', get('QB')), mk('wr', 'WR1', 'Wide receiver 1 vs corner', get('WR', 0)),
+    mk('wr', 'WR2', 'Wide receiver 2 vs corner', get('WR', 1)), mk('rb', 'RB1', 'Running back vs linebacker', get('RB')), mk('te', 'TE1', 'Tight end vs coverage', get('TE'))].filter(Boolean);
+  if (ol.length && dl.length) {
+    const unit = (name, pos, ps) => ({ name, pos, rating: rated(ps).length ? avg(rated(ps).map((p) => p.rating)) : null, group: true });
+    matchups.push({ kind: 'ol', role: 'OL', label: 'Offensive line vs defensive front',
+      o: unit('Offensive line', 'OL', ol), d: unit(dl.length === 3 ? 'Front three' : 'Front four', 'DL', dl) });
+  }
+  const proj = (state.match.projections || {})[v.offT] || [];
+  const a = MBAnalysis.write({
+    gameId: v.g.id, week: v.g.week, off: v.offTeam, def: v.defTeam, matchups, offense: v.off, defense: v.defStart,
+    drivers: Object.fromEntries(proj.map((p) => [p.id, p.drivers])), allowed: (state.match.allowed || {})[v.defT] || {},
+  });
   const sideEl = (p, unit) => {
     const ini = p.group ? p.pos : p.name.replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase();
     return `<div class="pl ${unit}"><span class="av">${esc(ini)}${face(p)}</span><span class="nm">${esc(p.name)}</span><span class="ps">${esc(p.pos)}</span>${pill(p.rating)}</div>`;
   };
-  const pr = pairs.map((x) => {
+  const pr = a.pairs.map((x) => {
     const vd = rcls(x.o.rating);
     const tag = vd === 'hard' ? `Edge ${esc(v.defTeam.nick)}` : vd === 'easy' ? `Edge ${esc(v.offTeam.nick)}` : 'Even';
     return `<div class="pair"><div class="ph"><span class="kind">${x.label}</span><span class="vd ${vd}">${tag}</span></div>
-      <div class="pp">${sideEl(x.o, 'off')}<span class="vs">VS</span>${sideEl(x.d, 'def')}</div><p>${esc(pairText(x.kind, x.o, x.d, vd))}</p></div>`;
+      <div class="pp">${sideEl(x.o, 'off')}<span class="vs">VS</span>${sideEl(x.d, 'def')}</div><p>${esc(x.text)}</p></div>`;
   }).join('');
-  const summary = worst ? `The ${esc(v.offTeam.nick)} offense averages ${f1(oAvg)} out of 10 against the ${esc(v.defTeam.nick)} defense. The hardest spot is ${esc(worst.name)} (${esc(worst.pos)}, ${f1(worst.rating)}). The best opportunity is ${esc(best.name)} (${esc(best.pos)}, ${f1(best.rating)}).` : 'Ratings are not available for this game yet.';
   return `<div class="outlook">
-    ${oc(esc(v.offTeam.nick) + ' offense', oAvg || 0, rword(oAvg) + ' on average against ' + esc(v.defTeam.nick) + '.')}
-    ${oc(esc(v.defTeam.nick) + ' defense', dAvg || 0, rword(dAvg) + ' on average against ' + esc(v.offTeam.nick) + '.')}
+    ${oc(esc(v.offTeam.nick) + ' offense', oAvg || 0, esc(a.outlook.off))}
+    ${oc(esc(v.defTeam.nick) + ' defense', dAvg || 0, esc(a.outlook.def))}
   </div>
-  <div class="summary"><p>${summary}</p></div>
+  <div class="summary"><p>${esc(a.summary)}</p></div>
   <div class="day" style="margin-top:18px">Key matchups</div>${pr}
   <p class="empty">Ratings run from 0.0 to 10.0, where 10 is the easiest matchup. They blend how the opposing unit has performed this season with the specific players each one lines up against.</p>`;
 }
@@ -933,7 +918,7 @@ function sheetView() {
   const f = v.byId[p.faces];
   $sheet.hidden = false;
   $sheet.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="${esc(p.full)} details"><div class="grab"></div>
-    <div class="ptop">${avatar(p, 62, unit)}<div><h2>${esc(p.full)}</h2><span>${esc(p.pos)} · ${esc((unit === 'off' ? v.offTeam : v.defTeam).name)}</span></div>
+    <div class="ptop">${avatar(p, 62, unit)}<div><h2>${esc(p.full)}${p.number === null || p.number === undefined ? '' : ` <span class="num">#${esc(p.number)}</span>`}</h2><span>${esc(p.pos)} · ${esc((unit === 'off' ? v.offTeam : v.defTeam).name)}</span></div>
       <button class="close" data-close aria-label="Close">${ICON.x}</button></div>
     ${p.rating === null ? '<p class="facing">No rating available for this player.</p>' : `<div class="rate"><b>${f1(p.rating)}</b><span>of 10 · ${rword(p.rating)}</span></div>
     <div class="meter"><i style="width:${p.rating * 10}%;background:var(--${rcls(p.rating)})"></i></div>`}
