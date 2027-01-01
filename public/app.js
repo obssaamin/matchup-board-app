@@ -23,8 +23,9 @@ function ink(hex) {
 }
 const logo = (t, sm) => `<span class="logo${sm ? ' sm' : ''}" style="--c:${esc(t.color || '#445')};--ink:${ink(t.color)}">${esc(t.abbr)}</span>`;
 
-const rcls = (r) => (r === null || r === undefined ? 'none' : r >= 6.6 ? 'hard' : r <= 5.0 ? 'easy' : 'mid');
-const rword = (r) => (r >= 6.6 ? 'Hard' : r <= 5.0 ? 'Favorable' : 'Even');
+// Matchup rating: 0 to 10, where 10 is the easiest matchup (best for the player).
+const rcls = (r) => (r === null || r === undefined ? 'none' : r <= 3.4 ? 'hard' : r >= 5.0 ? 'easy' : 'mid');
+const rword = (r) => (r <= 3.4 ? 'Hard' : r >= 5.0 ? 'Favorable' : 'Even');
 const pill = (r) => `<span class="pill ${rcls(r)}">${r === null || r === undefined ? '–' : f1(r)}</span>`;
 
 // Pill plus a ten-segment gauge, for rows where there is room (projection lists).
@@ -38,46 +39,81 @@ async function api(path) {
   return body;
 }
 
+/* ---------- saved responses ---------- */
+// The last good response for each screen is kept in localStorage, so a return visit draws at once and refreshes behind
+// it. Storage can be full, blocked or missing (private modes, embedded views): every access is wrapped, and the app then
+// simply loads from the network as before. Live data (scores, live stats) is never saved.
+const SAVE_PREFIX = 'mb:v1:', SAVE_MAX = 25;
+function saved(path) {
+  try { const raw = localStorage.getItem(SAVE_PREFIX + path); return raw ? JSON.parse(raw).body : null; } catch { return null; }
+}
+function save(path, body) {
+  try {
+    const keys = JSON.parse(localStorage.getItem(SAVE_PREFIX + 'keys') || '[]').filter((k) => k !== path);
+    keys.unshift(path);
+    for (const old of keys.splice(SAVE_MAX)) localStorage.removeItem(SAVE_PREFIX + old);
+    localStorage.setItem(SAVE_PREFIX + path, JSON.stringify({ at: Date.now(), body }));
+    localStorage.setItem(SAVE_PREFIX + 'keys', JSON.stringify(keys));
+  } catch { /* full or blocked: carry on without saving */ }
+}
+// Small preferences (last tab, chosen side per game), with the same care for blocked storage.
+function pref(key) { try { return JSON.parse(localStorage.getItem('mb:pref:' + key)); } catch { return null; } }
+function setPref(key, value) { try { localStorage.setItem('mb:pref:' + key, JSON.stringify(value)); } catch { /* blocked */ } }
+const SIDES_MAX = 50;
+function rememberSide(gid, swapped) {
+  const sides = (pref('sides') || []).filter((g) => g !== gid);
+  if (swapped) sides.unshift(gid);
+  setPref('sides', sides.slice(0, SIDES_MAX));
+}
+const staleText = (e) => `Showing saved data. Could not refresh (${e.message}).`;
+
+/* ---------- skeletons ---------- */
+const bars = (n, cls) => Array.from({ length: n }, () => `<div class="${cls}"></div>`).join('');
+const skeleton = (label, body) => `<div class="skel" aria-busy="true" aria-label="${esc(label)}" role="status">${body}</div>`;
+const homeSkeleton = () => skeleton('Loading games', `<div class="skel-h"></div><div class="skel-day"></div>${bars(4, 'skel-game')}`);
+const listSkeleton = (label, n = 9) => skeleton(label, `<div class="skel-h"></div>${bars(n, 'skel-row')}`);
+const rowsSkeleton = (label, n = 9) => skeleton(label, bars(n, 'skel-row'));
+
 /* ---------- state ---------- */
 const state = { view: 'home', gid: null, tab: 'matchup', swapped: false, sheet: null,
   home: null, match: null, status: null, loading: false, error: null,
-  scores: {}, live: null, livePos: 'ALL', proj: { data: null, week: null, pos: 'ALL', q: '', loading: false, error: null } };
+  refreshing: false, staleNote: null, scores: {}, live: null, livePos: 'ALL', proj: { data: null, week: null, pos: 'ALL', q: '', loading: false, error: null } };
 const $screen = document.getElementById('screen');
 const $sheet = document.getElementById('sheet');
 let token = 0; // ignore responses from navigations that have been replaced
 
 /* ---------- loading ---------- */
-async function loadHome(week) {
-  const t = ++token; state.loading = true; state.error = null; render(true);
+// Draws the saved copy of `path` at once (if any) and then the fresh one. `set(data)` stores a response in state.
+// Returns false if a newer navigation replaced this one, so the caller stops.
+async function fetchInto(path, set, clear) {
+  const t = ++token, copy = saved(path);
+  state.error = null; state.staleNote = null;
+  if (copy) { set(copy); state.loading = false; state.refreshing = true; } else { clear(); state.loading = true; state.refreshing = false; }
+  render(true);
   try {
-    const data = await api('/api/games' + (week ? `?week=${week}` : ''));
-    if (t !== token) return;
-    state.home = data;
-  } catch (e) { if (t === token) state.error = e.message; }
-  if (t !== token) return;
-  state.loading = false; render(true);
+    const data = await api(path);
+    if (t !== token) return false;
+    save(path, data); set(data);
+  } catch (e) {
+    if (t !== token) return false;
+    if (copy) state.staleNote = staleText(e); else state.error = e.message;
+  }
+  state.loading = false; state.refreshing = false; render(!copy);
+  return true;
+}
+
+async function loadHome(week) {
+  const ok = await fetchInto('/api/games' + (week ? `?week=${week}` : ''), (d) => { state.home = d; }, () => { state.home = null; });
+  if (!ok) return;
   if (state.home && state.home.games.some((g) => g.status === 'live')) loadScores(); else scheduleScores();
 }
 async function loadMatch(id) {
-  const t = ++token; state.loading = true; state.error = null; state.match = null; render(true);
-  try {
-    const data = await api('/api/match?game=' + encodeURIComponent(id));
-    if (t !== token) return;
-    state.match = data;
-  } catch (e) { if (t === token) state.error = e.message; }
-  if (t !== token) return;
-  state.loading = false; render(true);
+  const ok = await fetchInto('/api/match?game=' + encodeURIComponent(id), (d) => { state.match = d; }, () => { state.match = null; });
+  if (!ok) return;
   if (state.tab === 'live' && state.match) loadLive(false);
 }
 async function loadPlayer(id, week) {
-  const t = ++token; state.loading = true; state.error = null; state.player = null; render(true);
-  try {
-    const data = await api(`/api/player?id=${encodeURIComponent(id)}${week ? '&week=' + encodeURIComponent(week) : ''}`);
-    if (t !== token) return;
-    state.player = data;
-  } catch (e) { if (t === token) state.error = e.message; }
-  if (t !== token) return;
-  state.loading = false; render(true);
+  await fetchInto(`/api/player?id=${encodeURIComponent(id)}${week ? '&week=' + encodeURIComponent(week) : ''}`, (d) => { state.player = d; }, () => { state.player = null; });
 }
 async function loadStatus() {
   try { state.status = await api('/api/status'); } catch { state.status = { error: true }; }
@@ -87,10 +123,14 @@ async function loadStatus() {
 const TABS = ['matchup', 'proj', 'live', 'stats', 'analysis'];
 function route() {
   const h = decodeURIComponent(location.hash.slice(1) || 'home');
-  state.sheet = null; stopLive(); clearTimeout(scoreTimer);
+  state.sheet = null; state.refreshing = false; state.staleNote = null; stopLive(); clearTimeout(scoreTimer); clearTimeout(lineupTimer);
   if (h.startsWith('game/')) {
     const [id, tab] = h.slice(5).split('/');
-    if (state.gid !== id) { state.gid = id; state.tab = 'matchup'; state.swapped = false; }
+    if (state.gid !== id) {
+      state.gid = id;
+      state.tab = TABS.includes(pref('tab')) ? pref('tab') : 'matchup';      // open where the last game was left
+      state.swapped = (pref('sides') || []).includes(id);
+    }
     if (TABS.includes(tab)) state.tab = tab;
     state.view = 'game'; loadMatch(id);
   } else if (h === 'prefs') {
@@ -98,6 +138,8 @@ function route() {
   } else if (h.startsWith('player/')) {
     const [id, week] = h.slice(7).split('/');
     state.view = 'player'; loadPlayer(id, week);
+  } else if (h === 'lineup') {
+    state.view = 'lineup'; loadLineup();
   } else if (h === 'proj') {
     state.view = 'proj';
     if (state.proj.data) { token++; render(true); $screen.scrollTop = state.proj.scroll || 0; } else loadProj();
@@ -121,14 +163,55 @@ function scheduleScores() {
   if (live) scoreTimer = setTimeout(() => (document.hidden ? scheduleScores() : loadScores()), 30000);
 }
 
+// Change the game tab: remembered for the next game, kept in the address (replacing, so Back still leaves the game).
+function setTab(tab, focus) {
+  if (!TABS.includes(tab) || state.view !== 'game') return;
+  state.tab = tab;
+  setPref('tab', tab);
+  try { history.replaceState(null, '', `#game/${encodeURIComponent(state.gid)}/${tab}`); } catch { /* sandboxed */ }
+  render(false);
+  if (tab === 'live') loadLive(!!(state.live && state.live.gid === state.gid && state.live.data)); else stopLive();
+  if (focus) { const b = $screen.querySelector(`[role="tab"][data-tab="${tab}"]`); if (b) b.focus(); }
+}
+
 function stopLive() { clearTimeout(liveTimer); liveTimer = null; }
+// What moved since the previous refresh: player key -> points gained, and each team's score change.
+const liveKey = (p) => p.id || `espn:${p.espnId}`;
+function liveChanges(prev, next) {
+  const before = new Map(prev.players.map((p) => [liveKey(p), p.ppr]));
+  const players = new Map();
+  for (const p of next.players) {
+    const was = before.get(liveKey(p));
+    const d = was === undefined ? 0 : Math.round((p.ppr - was) * 10) / 10;
+    if (Math.abs(d) >= 0.1) players.set(liveKey(p), d);
+  }
+  const ps = prev.game.score || {}, ns = next.game.score || {};
+  const team = (k) => (ps[k] != null && ns[k] != null ? ns[k] - ps[k] : 0);
+  return { players, away: team('away'), home: team('home') };
+}
+const signed = (d) => (d > 0 ? '+' : '\u2212') + f1(Math.abs(d));
+const BUMP_MS = 2500;
+function announce(text) { const el = document.getElementById('announce'); if (el && text) el.textContent = text; }
+
 async function loadLive(silent) {
   const gid = state.gid;
   if (!silent || !state.live || state.live.gid !== gid) { state.live = { gid, data: null, error: null, loading: true, at: null }; render(false); }
+  else state.live = { ...state.live, loading: true };
+  const prev = state.live.data;
   try {
     const data = await api('/api/live?game=' + encodeURIComponent(gid));
     if (state.gid !== gid) return;
-    state.live = { gid, data, error: null, loading: false, at: Date.now() };
+    const changes = prev ? liveChanges(prev, data) : null;
+    const moved = changes && (changes.players.size || changes.away || changes.home);
+    state.live = { gid, data, error: null, loading: false, at: Date.now(), changes: moved ? changes : null, bumpUntil: moved ? Date.now() + BUMP_MS : 0 };
+    if (moved) {
+      const names = new Map(data.players.map((p) => [liveKey(p), p.name]));
+      announce([...changes.players].filter(([, d]) => d > 0).map(([k, d]) => `${names.get(k)} ${signed(d)}`)
+        .concat(changes.away ? [`${data.game && state.match ? state.match.game.away.abbr : 'Away'} ${signed(changes.away)}`] : [],
+          changes.home ? [`${data.game && state.match ? state.match.game.home.abbr : 'Home'} ${signed(changes.home)}`] : []).join(', '));
+      const mark = state.live;
+      setTimeout(() => { if (state.live === mark && state.view === 'game' && state.tab === 'live') render(false); }, BUMP_MS + 50);
+    }
   } catch (e) {
     if (state.gid !== gid) return;
     state.live = { ...state.live, gid, error: e.message, loading: false };   // keep the last good numbers on screen
@@ -146,22 +229,27 @@ function scheduleLive() {
 
 async function loadProj() {
   const t = ++token, P = state.proj;
-  P.loading = true; P.error = null; render(true);
+  const path = '/api/projections' + (P.week ? `?week=${P.week}` : '');
+  const copy = saved(path);
+  P.error = null; state.staleNote = null;
+  if (copy) { P.data = copy; P.loading = false; state.refreshing = true; } else { P.loading = true; state.refreshing = false; }
+  render(!P.data);
   try {
-    const q = new URLSearchParams();
-    if (P.week) q.set('week', P.week);
-    const data = await api('/api/projections' + (q.toString() ? '?' + q : ''));
+    const data = await api(path);
     if (t !== token) return;
-    P.data = data; P.week = data.week;
-  } catch (e) { if (t === token) P.error = e.message; }
-  if (t !== token) return;
-  P.loading = false; render(false);
+    save(path, data); P.data = data; P.week = data.week;
+  } catch (e) {
+    if (t !== token) return;
+    if (copy) state.staleNote = staleText(e); else P.error = e.message;
+  }
+  P.loading = false; state.refreshing = false; render(false);
 }
 
 /* ---------- views ---------- */
 function stateBox(title, body, retry) {
   return `<div class="state"><h2>${esc(title)}</h2><p>${esc(body)}</p>${retry ? `<button data-retry="${retry === true ? '' : esc(retry)}">Try again</button>` : ''}</div>`;
 }
+const staleNote = () => (state.staleNote ? `<p class="stale-note" role="status">${esc(state.staleNote)}</p>` : '');
 const loadingBox = (what) => `<div class="state"><span class="spin"></span>${esc(what)}</div>`;
 
 function weekLabel(w) {
@@ -172,7 +260,7 @@ function weekLabel(w) {
 function homeView() {
   if (state.error) return stateBox('Could not load games', state.error, true);
   const d = state.home;
-  if (!d) return loadingBox('Loading games…');
+  if (!d) return homeSkeleton();
   if (!d.weeks.length) return stateBox('No games yet', 'The database is empty. Run the sync job (see the README) and reload.');
   const cur = d.weeks.find((w) => w.week === d.week) || d.weeks[0];
   const range = dfmt(cur.first, { month: 'short', day: 'numeric' }) + ' to ' + dfmt(cur.last, { month: 'short', day: 'numeric' });
@@ -205,7 +293,7 @@ function homeView() {
   const updated = state.status && state.status.lastSync ? `Data updated ${ago(state.status.lastSync)}` : '';
   return `<div class="hhead"><div><h1>Games</h1><p>${esc(weekLabel(cur))} · ${range}</p></div>
     <label class="weeksel"><select id="week" aria-label="Select week">${opts}</select>${ICON.down}</label></div>
-    ${state.loading ? loadingBox('Loading…') : ''}
+    ${staleNote()}
     ${groups.map((gr) => `<div class="day">${esc(gr.key)}</div><div class="games">${gr.list.map(card).join('')}</div>`).join('')}
     <div class="foot">${esc(updated)}</div>`;
 }
@@ -387,7 +475,7 @@ function pairText(kind, o, d, vd) {
 function analysisView(v) {
   const rated = (a) => a.filter((p) => p.rating !== null);
   const oAvg = avg(rated(v.off).map((p) => p.rating)), dAvg = avg(rated(v.defStart).map((p) => p.rating));
-  const sorted = [...rated(v.off)].sort((a, b) => b.rating - a.rating);
+  const sorted = [...rated(v.off)].sort((a, b) => a.rating - b.rating);   // hardest (lowest) first
   const worst = sorted[0], best = sorted[sorted.length - 1];
   const meter = (r) => `var(--${rcls(r)})`;
   const oc = (title, val, txt) => `<div class="ocard"><h3>${title}</h3><div class="big">${f1(val)}</div><div class="meter"><i style="width:${val * 10}%;background:${meter(val)}"></i></div><p>${txt}</p></div>`;
@@ -416,7 +504,7 @@ function analysisView(v) {
   </div>
   <div class="summary"><p>${summary}</p></div>
   <div class="day" style="margin-top:18px">Key matchups</div>${pr}
-  <p class="empty">Ratings run from 0.0 to 10.0, where 10 is the hardest matchup. They blend how the opposing unit has performed this season with the specific players each one lines up against.</p>`;
+  <p class="empty">Ratings run from 0.0 to 10.0, where 10 is the easiest matchup. They blend how the opposing unit has performed this season with the specific players each one lines up against.</p>`;
 }
 
 /* ---- projections ---- */
@@ -516,7 +604,9 @@ function liveView(v) {
   const d = L.data, gm = d.game, g = v.g, pre = gm.state === 'pre', inPlay = gm.state === 'in';
   const sc = gm.score || {};
   const status = pre ? `Kickoff ${dfmt(g.kickoff, { weekday: 'short' })} ${tfmt(g.kickoff)}` : gm.state === 'post' ? 'Final' : (gm.detail || 'In progress');
-  const head = `<div class="lvhead"><div class="lvteams"><span>${esc(g.away.abbr)} <b>${sc.away ?? '\u2013'}</b></span><span>${esc(g.home.abbr)} <b>${sc.home ?? '\u2013'}</b></span></div>
+  const ch = L.changes, bumping = ch && Date.now() < L.bumpUntil;
+  const bump = (on) => (on && bumping ? ' class="bump"' : '');
+  const head = `<div class="lvhead"><div class="lvteams"><span class="away">${esc(g.away.abbr)} <b${bump(ch && ch.away)}>${sc.away ?? '\u2013'}</b></span><span class="home">${esc(g.home.abbr)} <b${bump(ch && ch.home)}>${sc.home ?? '\u2013'}</b></span></div>
     <div class="lvst${inPlay ? ' on' : ''}">${inPlay ? '<i class="dot"></i>' : ''}${esc(status)}</div></div>`;
   const chips = `<div class="chips pos">${LIVE_POS.map((x) => `<button data-lpos="${x}" aria-pressed="${state.livePos === x}">${x === 'ALL' ? 'All' : x}</button>`).join('')}</div>`;
   let list = d.players.filter((p) => state.livePos === 'ALL' || p.grp === state.livePos);
@@ -528,8 +618,11 @@ function liveView(v) {
       : pj === null ? '' : inPlay && p.pace !== null ? `Proj ${f1(pj)} \u00B7 On pace for ${f1(p.pace)}` : `Proj ${f1(pj)}`;
     const bar = !pre && pj ? `<span class="pace"><i class="${p.ppr >= pj ? 'over' : ''}" style="width:${Math.min(100, (p.ppr / pj) * 100)}%"></i></span>` : '';
     const pc = pre ? '' : grade(p.grp, 'ppr', p.ppr);
+    const moved = !pre && ch ? ch.players.get(liveKey(p)) : undefined;
+    const bcls = [!inPlay || pc === 'g-good' ? pc : '', moved && bumping ? 'bump' : ''].filter(Boolean).join(' ');
+    const delta = moved ? `<span class="delta ${moved > 0 ? 'up' : 'dn'}">${signed(moved)}</span>` : '';
     return `<div class="lrow"><div class="lw"><b>${esc(p.name)}</b><span>${esc(p.team || '')}${p.grp ? ' \u00B7 ' + esc(p.grp) : ''}</span><em>${liveLine(p.live, p.grp, !inPlay) || (pre ? '' : 'No stats yet')}</em></div>
-      <div class="lp"><b class="${!inPlay || pc === 'g-good' ? pc : ''}">${big}</b><span>${pre ? 'PROJ' : 'PPR'}</span></div>${bar}${sub ? `<div class="lsub">${sub}</div>` : ''}</div>`;
+      <div class="lp"><b class="${bcls}">${big}</b>${delta}<span>${pre ? 'PROJ' : 'PPR'}</span></div>${bar}${sub ? `<div class="lsub">${sub}</div>` : ''}</div>`;
   }).join('');
   const note = L.error ? `Refresh failed (${esc(L.error)}). Showing the last update.` : '';
   return `${head}${chips}${pre ? '' : GRADE_KEY}${note ? `<p class="warn">${note}</p>` : ''}${rows || '<div class="empty">No fantasy players to show yet.</div>'}
@@ -552,7 +645,7 @@ function playerView() {
   const back = '<a class="pback" href="#proj">' + ICON.back + 'Players</a>';
   if (state.error) return back + stateBox('Could not load this player', state.error, true);
   const d = state.player;
-  if (!d) return back + loadingBox('Loading player');
+  if (!d) return back + listSkeleton('Loading player');
   const p = d.player, cols = PCOLS[p.grp] || [];
   const games = d.games;
   // older rows (synced before this page existed) may not carry every stat: show a dash instead of a false zero
@@ -625,7 +718,7 @@ function filterProj() {
 function projView() {
   const P = state.proj, d = P.data;
   if (P.error && !d) return stateBox('Could not load projections', P.error, 'proj');
-  if (!d) return loadingBox('Loading projections\u2026');
+  if (!d) return listSkeleton('Loading projections');
   const cur = d.weeks.find((w) => w.week === d.week);
   const opts = d.weeks.map((w) => `<option value="${w.week}"${w.week === d.week ? ' selected' : ''}>${esc(weekLabel(w))}${w.week === d.currentWeek ? ' \u00B7 This week' : ''}</option>`).join('');
   const search = `<input id="psearch" class="search" type="search" placeholder="Search player or team" aria-label="Search player or team" autocomplete="off" value="${esc(P.q)}">`;
@@ -639,9 +732,9 @@ function projView() {
   }).join('');
   return `<div class="hhead"><div><h1>Players</h1><p>${cur ? esc(weekLabel(cur)) : ''} \u00B7 Full PPR</p></div>
     <label class="weeksel"><select id="pweek" aria-label="Select week">${opts}</select>${ICON.down}</label></div>${chips}
-    ${P.loading ? loadingBox('Loading\u2026') : ''}${P.error ? `<p class="warn">${esc(P.error)}</p>` : ''}
-    ${rows}<div class="empty" id="pnone" hidden>${d.players.length ? 'No player or team matches.' : 'No projections for this week yet.'}</div>
-    <p class="empty">Top 80 by projected points; search to find anyone else. The colored badge is the 0 to 10 matchup rating (10 is hardest). Each projection combines recent usage, player efficiency, the betting line, that rating, recent boom/bust history and (RB, WR) usage trends. Kickers and D/ST use the betting line and recent team form.</p>`;
+    ${staleNote()}${P.error ? `<p class="warn">${esc(P.error)}</p>` : ''}
+    ${P.loading && d.week !== P.week ? rowsSkeleton('Loading projections') : rows}<div class="empty" id="pnone" hidden>${d.players.length ? 'No player or team matches.' : 'No projections for this week yet.'}</div>
+    <p class="empty">Top 80 by projected points; search to find anyone else. The colored badge is the 0 to 10 matchup rating (10 is the easiest matchup). Each projection combines recent usage, player efficiency, the betting line, that rating, recent boom/bust history and (RB, WR) usage trends. Kickers and D/ST use the betting line and recent team form.</p>`;
 }
 
 const nameSize = (s) => (s.length >= 10 ? 'xxxl' : s.length >= 9 ? 'xxl' : s.length >= 7 ? 'xl' : '');
@@ -649,7 +742,7 @@ const nameSize = (s) => (s.length >= 10 ? 'xxxl' : s.length >= 9 ? 'xxl' : s.len
 function gameView() {
   if (state.error) return `<div class="ghead"><div class="gtop"><a class="back" href="#home" aria-label="Back to games">${ICON.back}</a></div></div>` + stateBox('Could not load this game', state.error, true);
   const m = state.match;
-  if (!m) return `<div class="ghead"><div class="gtop"><a class="back" href="#home" aria-label="Back to games">${ICON.back}</a></div></div>` + loadingBox('Loading matchup…');
+  if (!m) return `<div class="ghead"><div class="gtop"><a class="back" href="#home" aria-label="Back to games">${ICON.back}</a></div></div>` + skeleton('Loading matchup', `<div class="skel-h"></div><div class="skel-tabs"></div>${bars(8, 'skel-row')}`);
   const v = view(m), g = v.g;
   const when = g.status === 'final' && g.away.score !== null ? `Final · ${esc(g.away.abbr)} ${g.away.score}, ${esc(g.home.abbr)} ${g.home.score}`
     : dfmt(g.kickoff, { weekday: 'short', month: 'short', day: 'numeric' }) + ' · ' + tfmt(g.kickoff);
@@ -664,8 +757,8 @@ function gameView() {
       <button class="swap" id="swap" aria-label="Switch sides: show ${esc(v.defTeam.nick)} offense against ${esc(v.offTeam.nick)} defense">${ICON.swap}<span>Switch</span></button>
       <div class="side r"><div><div class="tn ${nameSize(v.defTeam.nick)}">${esc(v.defTeam.nick)}</div><div class="un d">Defense</div></div>${logo(v.defTeam)}</div>
     </div>
-    <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${state.tab === k}">${l}${k === 'live' && g.status === 'live' ? '<i class="dot" title="Game in progress"></i>' : ''}</button>`).join('')}</div>
-  </div><div class="gbody">${body}</div>`;
+    <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${state.tab === k}" tabindex="${state.tab === k ? 0 : -1}">${l}${k === 'live' && g.status === 'live' ? '<i class="dot" title="Game in progress"></i>' : ''}</button>`).join('')}</div>
+  </div><div class="gbody">${staleNote()}${body}</div>`;
 }
 
 function prefsView() {
@@ -677,10 +770,134 @@ function prefsView() {
     <div class="card"><h2>Data</h2>
       <div class="row"><span>Last sync</span><span>${esc(sync)}</span></div>
       ${sum ? `<div class="row"><span>Season</span><span>${esc(sum.season)}</span></div><div class="row"><span>Games</span><span>${esc(sum.games)}</span></div><div class="row"><span>Players</span><span>${esc(sum.players)}</span></div>` : ''}
-      <div class="row"><span>Rating scale</span><span>0.0 to 10.0, 10 is hardest</span></div>
+      <div class="row"><span>Rating scale</span><span>0.0 to 10.0, 10 is the easiest matchup</span></div>
       <div class="row"><span>Fantasy scoring</span><span>Full PPR</span></div>
       <div class="row"><span>Stats, lines, injuries</span><span>nflverse (CC-BY 4.0)</span></div>
       <div class="row"><span>Live game stats</span><span>ESPN (unofficial feed)</span></div></div></div>`;
+}
+
+/* ---------- lineup (Sleeper) ---------- */
+// Connect once (username -> league -> team); the choice is kept on this device. The lineup then refreshes every minute
+// while any of the players involved is in a game.
+const LU = { conn: pref('sleeper'), username: (pref('sleeper') || {}).username || '', leagues: null, user: null, teams: null,
+  league: null, busy: false, formError: null, data: null };
+let lineupTimer = null;
+const LINEUP_REFRESH_MS = 60000;
+const luPath = (c) => `/api/lineup?league=${encodeURIComponent(c.league.id)}&roster=${encodeURIComponent(c.rosterId)}`;
+
+async function loadLineup() {
+  clearTimeout(lineupTimer);
+  if (!LU.conn) { token++; state.loading = false; state.error = null; render(true); return; }
+  const ok = await fetchInto(luPath(LU.conn), (d) => { LU.data = d; }, () => { LU.data = null; });
+  if (ok) scheduleLineup();
+}
+function lineupLive(d) {
+  return !!d && [...(d.team ? d.team.starters : []), ...(d.opponent ? d.opponent.starters : [])].some((p) => p.game && p.game.status === 'live');
+}
+function scheduleLineup() {
+  clearTimeout(lineupTimer);
+  if (state.view !== 'lineup' || !LU.conn || !lineupLive(LU.data)) return;
+  lineupTimer = setTimeout(async () => {
+    if (document.hidden) return scheduleLineup();
+    const conn = LU.conn;
+    try {
+      const d = await api(luPath(conn));
+      if (LU.conn !== conn) return;
+      save(luPath(conn), d); LU.data = d; state.staleNote = null;
+    } catch (e) { state.staleNote = staleText(e); }
+    if (state.view === 'lineup') render(false);
+    scheduleLineup();
+  }, LINEUP_REFRESH_MS);
+}
+
+async function findLeagues(name) {
+  LU.username = name; LU.formError = null; LU.leagues = null; LU.teams = null;
+  if (!name) { LU.formError = 'Enter your Sleeper username.'; return render(false); }
+  LU.busy = true; render(false);
+  try {
+    const d = await api('/api/lineup?user=' + encodeURIComponent(name));
+    LU.user = d.user; LU.leagues = d.leagues;
+    if (!d.leagues.length) LU.formError = `${d.user.name} has no Sleeper leagues for ${d.season}.`;
+  } catch (e) { LU.formError = e.message; }
+  LU.busy = false; render(false);
+}
+async function lineupClick(el) {
+  if (el.hasAttribute('data-lu-change')) {
+    LU.conn = null; LU.data = null; LU.leagues = null; LU.teams = null; LU.formError = null;
+    setPref('sleeper', null); clearTimeout(lineupTimer); render(true);
+    const box = document.getElementById('sleeper-user'); if (box) box.focus();
+    return;
+  }
+  if (el.dataset.luLeague) {
+    LU.league = LU.leagues.find((l) => l.id === el.dataset.luLeague); LU.busy = true; LU.formError = null; render(false);
+    try { LU.teams = (await api('/api/lineup?league=' + encodeURIComponent(LU.league.id))).teams; } catch (e) { LU.formError = e.message; }
+    LU.busy = false; render(false);
+    return;
+  }
+  if (el.dataset.luRoster) {
+    LU.conn = { username: LU.username, userId: LU.user && LU.user.id, league: { id: LU.league.id, name: LU.league.name }, rosterId: Number(el.dataset.luRoster) };
+    setPref('sleeper', LU.conn);
+    LU.leagues = null; LU.teams = null;
+    loadLineup();
+  }
+}
+
+function connectView() {
+  const err = LU.formError ? `<p class="warn" role="alert">${esc(LU.formError)}</p>` : '';
+  const form = `<form id="lu-user-form" class="lu-form" autocomplete="off">
+      <label for="sleeper-user">Sleeper username</label>
+      <div class="lu-in"><input id="sleeper-user" name="username" type="text" autocapitalize="none" spellcheck="false" value="${esc(LU.username)}">
+      <button type="submit"${LU.busy ? ' disabled' : ''}>${LU.busy && !LU.leagues ? 'Finding\u2026' : 'Find leagues'}</button></div></form>`;
+  let pick = '';
+  if (LU.teams) {
+    const me = LU.user && LU.user.id;
+    const teams = [...LU.teams].sort((a, b) => (b.ownerId === me) - (a.ownerId === me));
+    pick = `<div class="sgroup">Pick your team in ${esc(LU.league.name)}</div><div class="lu-pick">${teams.map((t) => `<button data-lu-roster="${t.rosterId}">
+      <b>${esc(t.name)}</b><span>${esc(t.owner || '')} \u00B7 ${esc(t.record)}</span>${t.ownerId === me ? '<span class="chip">You</span>' : ''}</button>`).join('')}</div>`;
+  } else if (LU.leagues && LU.leagues.length) {
+    pick = `<div class="sgroup">Pick a league</div><div class="lu-pick">${LU.leagues.map((l) => `<button data-lu-league="${esc(l.id)}">
+      <b>${esc(l.name)}</b><span>${esc(l.scoring)} \u00B7 ${esc(l.teams)} teams</span></button>`).join('')}</div>`;
+  }
+  return `<div class="hhead"><div><h1>Lineup</h1><p>Connect your Sleeper league</p></div></div>
+    <div class="card lu-intro"><p>See your starters and bench with this app's projections and matchup ratings, live points during games, and what to change before kickoff. Read only: nothing is changed in Sleeper.</p></div>
+    ${form}${err}${pick}`;
+}
+
+function luRow(p, week) {
+  if (p.empty) return `<div class="lu-row empty"><span class="lu-slot">${esc(p.slot)}</span><div class="who"><b>Empty</b><span>No player in this slot</span></div><div class="lu-pts"><b>\u2013</b></div></div>`;
+  const g = p.game, st = g ? g.status : null;
+  const when = p.bye ? 'Bye' : !g ? '' : st === 'live' ? 'Live' : st === 'final' ? 'Final' : `${dfmt(g.kickoff, { weekday: 'short' })} ${tfmt(g.kickoff)}`;
+  const where = p.opp ? `${p.away ? '@' : 'vs'} ${esc(p.opp)}` : '';
+  const played = (st === 'live' || st === 'final') && p.live !== null;
+  const main = played ? f1(p.live) : p.proj !== null ? f1(p.proj) : '\u2013';
+  const sub = played ? (p.proj !== null ? `proj ${f1(p.proj)}` : 'pts') : p.proj !== null ? `${f1(p.floor)}\u2013${f1(p.ceil)}` : '';
+  const inj = p.injury ? `<span class="chip${p.out ? ' dn' : ''}">${esc(p.injury)}</span>` : '';
+  const body = `<span class="lu-slot">${esc(p.slot)}</span>
+    <div class="who"><b>${esc(p.name)}</b><span>${[esc(p.team || ''), where].filter(Boolean).join(' \u00B7 ')}${when ? ` \u00B7 <span class="lu-st${st === 'live' ? ' on' : ''}">${esc(when)}</span>` : ''}</span>${inj}</div>
+    ${pill(p.rating)}<div class="lu-pts${played ? ' played' : ''}"><b>${main}</b><span>${sub}</span></div>`;
+  return p.id ? `<a class="lu-row${p.out || p.bye ? ' warnrow' : ''}" href="#player/${encodeURIComponent(p.id)}/${week}">${body}</a>`
+    : `<div class="lu-row${p.out || p.bye ? ' warnrow' : ''}">${body}</div>`;
+}
+
+function lineupView() {
+  if (!LU.conn) return connectView();
+  if (state.error && !LU.data) return `<div class="hhead"><div><h1>Lineup</h1><p>${esc(LU.conn.league.name)}</p></div></div>` + stateBox('Could not load your lineup', state.error, 'lineup');
+  const d = LU.data;
+  if (!d) return listSkeleton('Loading your lineup');
+  const t = d.team, o = d.opponent, tot = d.totals;
+  const side = (x, live, fin, r) => `<div class="lu-side${r ? ' r' : ''}"><b class="lu-name">${esc(x.name)}</b><span>${esc(x.record)}</span>
+    <b class="lu-live">${f1(live || 0)}</b><span class="lu-fin">Projected final ${f1(fin)}</span></div>`;
+  const match = o ? `<div class="lu-match">${side(t, tot.live, tot.projectedFinal)}<span class="vs">VS</span>${side(o, tot.oppLive, tot.oppProjectedFinal, true)}
+      <div class="lu-win" aria-hidden="true"><i style="width:${tot.winChance}%"></i></div><p class="lu-chance">${tot.winChance}% to win</p></div>`
+    : `<div class="lu-match solo">${side(t, tot.live, tot.projectedFinal)}<p class="lu-chance">No matchup this week.</p></div>`;
+  const alerts = d.alerts.length ? `<ul class="lu-alerts" aria-label="Lineup alerts">${d.alerts.map((a) => `<li class="${esc(a.tone)}">${esc(a.text)}</li>`).join('')}</ul>` : '';
+  const group = (name, label, ps) => `<div class="sgroup">${label}</div><div data-group="${name}">${ps.map((p) => luRow(p, d.week)).join('') || '<div class="empty">Nobody here.</div>'}</div>`;
+  const opp = o ? `<details class="lu-opp"><summary>${esc(o.name)}'s lineup \u00B7 proj ${f1(tot.oppProj)}<span class="chev">${ICON.chev}</span></summary>${o.starters.map((p) => luRow(p, d.week)).join('')}</details>` : '';
+  return `<div class="hhead"><div><h1>Lineup</h1><p>${esc(d.league.name)} \u00B7 Week ${d.week} \u00B7 ${esc(d.league.scoring.label)}</p></div></div>
+    ${staleNote()}${match}${alerts}
+    ${group('starters', `Starters \u00B7 proj ${f1(tot.proj)}`, t.starters)}${group('bench', 'Bench', t.bench)}${opp}
+    <div class="foot">Synced from Sleeper \u00B7 <button class="link" data-lu-change>Change league</button></div>
+    <p class="empty">Projections are this app's, converted to your league's points per catch and per passing touchdown; other custom scoring rules are not included. Live points come from Sleeper and use your league's exact scoring. The colored badge is the 0 to 10 matchup rating (10 is the easiest matchup).</p>`;
 }
 
 /* ---------- sheet ---------- */
@@ -704,9 +921,9 @@ function sheetView() {
 
 /* ---------- render ---------- */
 function render(reset) {
-  $screen.innerHTML = state.view === 'game' ? gameView() : state.view === 'prefs' ? prefsView() : state.view === 'proj' ? projView() : state.view === 'player' ? playerView() : homeView();
-  const here = state.view === 'prefs' ? 'prefs' : state.view === 'proj' || state.view === 'player' ? 'proj' : 'home';
-  for (const k of ['home', 'proj', 'prefs']) {
+  $screen.innerHTML = (state.refreshing ? '<div class="refreshing" role="status" aria-label="Updating"></div>' : '') + (state.view === 'game' ? gameView() : state.view === 'prefs' ? prefsView() : state.view === 'proj' ? projView() : state.view === 'player' ? playerView() : state.view === 'lineup' ? lineupView() : homeView());
+  const here = state.view === 'prefs' ? 'prefs' : state.view === 'lineup' ? 'lineup' : state.view === 'proj' || state.view === 'player' ? 'proj' : 'home';
+  for (const k of ['home', 'proj', 'lineup', 'prefs']) {
     const a = document.getElementById('nav-' + k);
     if (k === here) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
@@ -725,36 +942,75 @@ document.addEventListener('error', (e) => {
 }, true);
 document.addEventListener('click', (e) => {
   if (e.target === $sheet) { state.sheet = null; sheetView(); return; }
+  const lu = e.target.closest('[data-lu-league],[data-lu-roster],[data-lu-change]');
+  if (lu) return lineupClick(lu);
   const t = e.target.closest('[data-tab],#swap,[data-pid],[data-close],[data-retry],[data-lpos],[data-ppos]');
   if (!t) return;
-  if (t.dataset.tab) {
-    state.tab = t.dataset.tab; render(false);
-    if (state.tab === 'live') loadLive(!!(state.live && state.live.gid === state.gid && state.live.data)); else stopLive();
-  }
+  if (t.dataset.tab) setTab(t.dataset.tab);
   else if (t.dataset.lpos) { state.livePos = t.dataset.lpos; render(false); }
   else if (t.dataset.ppos) {
     state.proj.pos = t.dataset.ppos;
     for (const b of $screen.querySelectorAll('[data-ppos]')) b.setAttribute('aria-pressed', b.dataset.ppos === state.proj.pos);
     filterProj();
   }
-  else if (t.id === 'swap') { state.swapped = !state.swapped; render(false); }
+  else if (t.id === 'swap') { state.swapped = !state.swapped; rememberSide(state.gid, state.swapped); render(false); }
   else if (t.dataset.pid) { state.sheet = t.dataset.pid; sheetView(); }
   else if (t.hasAttribute('data-close')) { state.sheet = null; sheetView(); }
   else if (t.hasAttribute('data-retry')) {
     const kind = t.dataset.retry;
-    if (kind === 'live') loadLive(false);
+    if (kind === 'live') loadLive(true);          // keep the numbers on screen while refreshing
     else if (kind === 'proj') loadProj();
+    else if (kind === 'lineup') loadLineup();
     else if (state.view === 'game') loadMatch(state.gid);
     else if (state.view === 'player') route();
     else loadHome(state.home && state.home.week);
   }
+});
+document.addEventListener('submit', (e) => {
+  if (e.target.id !== 'lu-user-form') return;
+  e.preventDefault();
+  findLeagues(e.target.elements.username.value.trim());
 });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'week') loadHome(+e.target.value);
   else if (e.target.id === 'pweek') { state.proj.week = +e.target.value; loadProj(); }
 });
 document.addEventListener('input', (e) => { if (e.target.id === 'psearch') { state.proj.q = e.target.value; filterProj(); } });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.sheet) { state.sheet = null; sheetView(); } });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.sheet) { state.sheet = null; sheetView(); return; }
+  if (e.target.matches && e.target.matches('[role="tab"][data-tab]')) {       // ARIA tabs: arrows, Home and End
+    const i = TABS.indexOf(state.tab);
+    const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    setTab(TABS[Math.max(0, Math.min(TABS.length - 1, next))], true);
+  }
+});
+
+// Swipe left or right on a game's body to change tabs. A swipe that starts in something that scrolls sideways (a
+// stats table) belongs to that element, and short or mostly vertical moves are ordinary scrolling.
+const SWIPE_MIN = 60;
+let swipeStart = null;
+function scrollsSideways(el, stop) {
+  for (; el && el !== stop; el = el.parentElement) {
+    if (el.scrollWidth > el.clientWidth + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowX)) return true;
+  }
+  return false;
+}
+$screen.addEventListener('touchstart', (e) => {
+  swipeStart = null;
+  const body = state.view === 'game' && e.touches.length === 1 && e.target.closest && e.target.closest('.gbody');
+  if (!body || scrollsSideways(e.target, body)) return;
+  swipeStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+}, { passive: true });
+$screen.addEventListener('touchend', (e) => {
+  if (!swipeStart) return;
+  const t = e.changedTouches[0], dx = t.clientX - swipeStart.x, dy = t.clientY - swipeStart.y;
+  swipeStart = null;
+  if (Math.abs(dx) < SWIPE_MIN || Math.abs(dx) < 1.5 * Math.abs(dy)) return;
+  const i = TABS.indexOf(state.tab) + (dx < 0 ? 1 : -1);
+  if (i >= 0 && i < TABS.length) setTab(TABS[i]);
+}, { passive: true });
 window.addEventListener('hashchange', route);
 // remember where the projections list was, so coming back from a player lands on the same row
 $screen.addEventListener('click', (e) => { if (e.target.closest('.prj-row')) state.proj.scroll = $screen.scrollTop; });

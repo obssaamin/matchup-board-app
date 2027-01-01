@@ -1,6 +1,7 @@
 """Matchup rating model.
 
-Every starter gets a rating from 0.0 to 10.0 for one game, where 10 is the hardest matchup.
+Every starter gets a rating from 0.0 to 10.0 for one game, where 10 is the easiest matchup (the best one for that
+player) and 0 the hardest.
 
 A rating blends two parts, both expressed as a league percentile (0 = easiest, 1 = hardest):
 
@@ -10,7 +11,9 @@ A rating blends two parts, both expressed as a league percentile (0 = easiest, 1
               (for example: WR1 against the left corner)
 
   raw    = team_weight * team_part + (1 - team_weight) * indiv_part
-  rating = 10 * (0.5 + (raw - 0.5) * reliability)
+  rating = 10 * (1 - (0.5 + (raw - 0.5) * reliability))     # the parts measure toughness, the rating measures ease
+
+team_part and indiv_part are stored as they are computed, as toughness (1 = hardest).
 
 Reliability grows from 0 to 1 over the first four games of the season, so early weeks sit near 5.0
 instead of overreacting to one or two games.
@@ -184,7 +187,7 @@ class WeekModel:
         def blend(team_part, indiv, weight=TEAM_WEIGHT):
             raw = team_part if indiv is None else weight * team_part + (1 - weight) * indiv
             val = 0.5 + (raw - 0.5) * rel
-            return round(10 * min(1.0, max(0.0, val)), 1)
+            return round(10 * (1.0 - min(1.0, max(0.0, val))), 1)    # 10 = easiest
 
         # --- offense, facing def_team's defense
         dv = lambda s: self._v(s, def_team)

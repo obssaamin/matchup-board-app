@@ -24,6 +24,7 @@ import psycopg2.extras as pgx
 import nflreadpy as nfl
 
 import kdst
+import sleeper
 from env import load_env
 from availability import carried_statuses, lost_spot, sidelined
 from lineups import pick_lineup
@@ -520,6 +521,7 @@ def main() -> int:
         summary['injuries'] = upsert(cur, 'injuries', ['season', 'week', 'player_id', 'team', 'status', 'detail'],
                                      injury_rows(d['inj']), ['season', 'week', 'player_id'])
         log(f'Loaded {summary}')
+        summary.update(sleeper.refresh(cur, roster_ids=sleeper.roster_ids(d['rosters'])))   # at most once a day
         summary.update(build_lineups_and_ratings(cur, d, season, args.force))
         summary.update(build_projections(cur, d, season, args.force))
         cur.execute('update sync_runs set finished_at=now(), ok=true, summary=%s where id=%s', (json.dumps(summary), run_id))

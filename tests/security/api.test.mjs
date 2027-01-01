@@ -13,7 +13,8 @@ const INJECTIONS = [
   '$1', '%00', '../../etc/passwd', '<script>alert(1)</script>', 'x'.repeat(10000), '{"$gt":""}', '😀',
 ];
 const PARAMS = [['/api/games', 'week'], ['/api/games', 'season'], ['/api/match', 'game'], ['/api/live', 'game'], ['/api/player', 'id'],
-  ['/api/player?id=BUF-QB', 'week'], ['/api/projections', 'pos'], ['/api/projections', 'week']];
+  ['/api/player?id=BUF-QB', 'week'], ['/api/projections', 'pos'], ['/api/projections', 'week'],
+  ['/api/lineup', 'user'], ['/api/lineup', 'league'], ['/api/lineup?league=9001', 'roster'], ['/api/lineup?league=9001&roster=1', 'week']];
 
 describe('security: API', { skip }, () => {
   const s = useStack();

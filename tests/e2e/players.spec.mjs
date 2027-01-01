@@ -46,4 +46,5 @@ test('settings shows the last successful sync', async ({ page }) => {
   const data = page.locator('.card', { hasText: 'Data' });
   await expect(data.locator('.row', { hasText: 'Last sync' })).toContainText('2 h ago');
   await expect(data.locator('.row', { hasText: 'Season' })).toContainText('2026');
+  await expect(data.locator('.row', { hasText: 'Rating scale' })).toContainText('10 is the easiest matchup');
 });

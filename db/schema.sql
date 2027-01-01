@@ -53,7 +53,7 @@ create table if not exists lineups (
   primary key (game_id, team, side, pos_abb, pos_slot)
 );
 
--- Matchup rating for each starter. 0.0 to 10.0, where 10 is the hardest matchup.
+-- Matchup rating for each starter. 0.0 to 10.0, where 10 is the easiest matchup (see schema_migrations below).
 create table if not exists ratings (
   game_id          text not null references games(game_id) on delete cascade,
   team             text not null,
@@ -134,3 +134,38 @@ create table if not exists projections (
   primary key (game_id, player_id)
 );
 create index if not exists projections_team_idx on projections (game_id, team, proj_ppr desc);
+
+
+-- Sleeper player ids mapped to ours (gsis ids, or DST:<team> for team defenses), for the Lineup tab.
+-- Refreshed by the sync at most once a day, as Sleeper asks (see sync/sleeper.py).
+create table if not exists sleeper_players (
+  sleeper_id    text primary key,
+  gsis_id       text,
+  full_name     text,
+  position      text,
+  team          text,
+  injury_status text,
+  updated_at    timestamptz not null default now()
+);
+create index if not exists sleeper_players_gsis_idx on sleeper_players (gsis_id);
+
+-- ---------------------------------------------------------------------------------------------
+-- One-time data migrations. Each runs once per database and records itself, so applying this file again is safe.
+-- ---------------------------------------------------------------------------------------------
+create table if not exists schema_migrations (
+  name       text primary key,
+  applied_at timestamptz not null default now()
+);
+
+-- Ratings used to mean 10 = hardest. They now mean 10 = easiest (best for the player). Lineups and ratings for final
+-- games are frozen, so flip what is stored rather than waiting for a recompute.
+do $$
+begin
+  if not exists (select 1 from schema_migrations where name = 'rating_scale_10_is_easiest') then
+    update ratings set rating = 10 - rating;
+    update projections
+       set drivers = jsonb_set(drivers, '{rating}', to_jsonb(round(10 - (drivers->>'rating')::numeric, 1)))
+     where jsonb_typeof(drivers->'rating') = 'number';
+    insert into schema_migrations (name) values ('rating_scale_10_is_easiest');
+  end if;
+end $$;

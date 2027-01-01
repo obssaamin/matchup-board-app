@@ -153,6 +153,16 @@ def test_ratings_stay_in_range_and_skip_the_nickel_corner():
     assert by['rb']['faces'] == 'mlb'
 
 
+def test_a_weaker_pass_defense_gives_the_quarterback_a_higher_rating():
+    # Each team's opponent is the next team in TEAMS, and passing EPA rises with the team's index, so BUF's defense
+    # (facing NYJ) has allowed the most and CHI's (facing BUF) the least. 10 = easiest matchup.
+    m = R.WeekModel(team_stats(range(1, 8)), player_stats(range(1, 8)), 8, TEAMS)
+    off_l, def_l = lineup_entries()
+    vs_weak = {r['player_id']: r['rating'] for r in m.rate('CHI', off_l, 'BUF', def_l)[0]}
+    vs_strong = {r['player_id']: r['rating'] for r in m.rate('BUF', off_l, 'CHI', def_l)[0]}
+    assert vs_weak['qb'] > 5.0 > vs_strong['qb']
+
+
 def test_only_earlier_weeks_shape_a_rating():
     a = R.WeekModel(team_stats(range(1, 8)), player_stats(range(1, 8)), 5, TEAMS)
     b = R.WeekModel(team_stats(range(1, 5)), player_stats(range(1, 5)), 5, TEAMS)

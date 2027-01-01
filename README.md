@@ -2,13 +2,16 @@
 
 Mobile-first NFL matchup and fantasy hub. Pick a week, open a game, and see:
 
-- **Matchup**: both starting lineups on a field view with a 0.0 to 10.0 matchup rating for every starter (10 is the hardest).
+- **Matchup**: both starting lineups on a field view with a 0.0 to 10.0 matchup rating for every starter (10 is the easiest matchup).
 - **Projections**: pre-game PPR projections for every QB, RB, WR and TE, built from past games, each player's usage and
   efficiency, the betting line and the matchup rating. Tap a player to see what moved the number.
 - **Live**: live fantasy points (full PPR) for every player in a game, with a projected final while it is being played.
 - **Stats** and **Analysis**: last five games per starter and a short read on the key matchups.
 
-The **Projections** tab in the bottom bar ranks the week's best plays across all games.
+The **Players** tab in the bottom bar ranks the week's best plays across all games. The **Lineup** tab connects a
+Sleeper league (username, then league, then team; read only) and shows your starters and bench with these projections
+in your league's scoring, live points from Sleeper, your matchup and win chance, and what to change before kickoff.
+Sleeper's API is free for non-commercial use; commercial use needs a license from Sleeper.
 
 ```
 nflverse  ──(GitHub Action, Python)──▶  Neon Postgres  ◀──(Vercel functions)──  phone browser

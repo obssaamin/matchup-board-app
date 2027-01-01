@@ -37,9 +37,12 @@ Without `DATABASE_URL_TEST` the database suites are skipped, not failed.
 - Week 15: CHI @ BUF kicked off an hour ago (live, ESPN event 401); NE @ MIA in two days
 - CHI's WR2 is Out (never projected), BUF's TE is Questionable
 - One NE receiver is named `Evil <img src=x onerror=...> Receiver`, so the XSS tests have something to render
+- Sleeper ids for 21 players (`SLEEPER_PLAYERS`); `tests/helpers/sleeper-mock.mjs` serves user `testcoach` and a
+  half-PPR league (9001) whose team plays "Rival" in week 15
 
-`tests/helpers/server.mjs` starts the real `dev-server.mjs` in a child process, with `fetch` replaced for ESPN's hosts
-only (`tests/helpers/espn-mock.mjs`). Nothing in the tests reaches ESPN or nflverse. To check the live parser against
+`tests/helpers/server.mjs` starts the real `dev-server.mjs` in a child process, with `fetch` replaced for ESPN's and
+Sleeper's hosts only (`tests/helpers/espn-mock.mjs`, `tests/helpers/sleeper-mock.mjs`). Nothing in the tests reaches
+ESPN, Sleeper or nflverse. To check the live parser against
 the real feed on game day, `npm run check:live` is still the tool.
 
 ## CI
@@ -69,7 +72,6 @@ the test then guards the fix.
 | security/api: read-only API rejects other methods | `POST`/`DELETE` are answered like `GET` | answer 405 with `Allow: GET, HEAD` |
 | security/config: deployed responses carry security headers | `vercel.json` sets no headers | add `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `frame-ancestors` |
 | deploy/config: README setup steps match the repository | README says `cp .env.example .env` (file missing) and port 3000 (dev server uses 3001) | add `.env.example`; fix the port |
-| e2e/game: manual Refresh keeps the last numbers | the Live tab's Refresh button calls `loadLive(false)`, which clears the data first, so a failed refresh blanks the list | call `loadLive(true)` from the button |
 
 Also noted, not tested: `projections.week_state` divides by zero if the history has no plays at all. Real nflverse
 data always has plays, so this only matters if the function is reused on hand-made data.

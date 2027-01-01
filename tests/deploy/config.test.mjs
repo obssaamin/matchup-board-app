@@ -27,7 +27,7 @@ test('every asset index.html loads exists, and app.js parses', () => {
 
 test('each public API file is a function with a default handler; helpers start with _ so Vercel skips them', async () => {
   const routes = apiFiles.filter((f) => !f.startsWith('_'));
-  assert.deepEqual(routes.sort(), ['games.js', 'live.js', 'match.js', 'player.js', 'projections.js', 'scores.js', 'status.js']);
+  assert.deepEqual(routes.sort(), ['games.js', 'lineup.js', 'live.js', 'match.js', 'player.js', 'projections.js', 'scores.js', 'status.js']);
   for (const f of routes) {
     const mod = await import(pathToFileURL(path.join(root, 'api', f)).href);
     assert.equal(typeof mod.default, 'function', `${f} default export`);
