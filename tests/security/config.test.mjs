@@ -54,10 +54,11 @@ test('ESPN ids are URL-encoded before they reach the feed', async () => {
 test('frontend escapes values before putting them in HTML', () => {
   const app = read('public/app.js');
   assert.match(app, /const esc = \(s\) => String\(s \?\? ''\)\.replace\(\/\[&<>"\]\/g/, 'escape helper exists');
-  // every interpolation of a name into markup goes through esc(). pairText() builds plain sentences that its
-  // caller escapes as a whole, so it is left out here; the E2E XSS test renders that path for real.
-  const markup = app.replace(/function pairText[\s\S]*?\nfunction analysisView/, 'function analysisView');
-  assert.match(app, /\$\{esc\(pairText\(/, 'pairText output is escaped by its caller');
+  // every interpolation of a name into markup goes through esc(). analysis.js writes plain text only, and app.js
+  // escapes each piece of it where it is shown; the E2E XSS test renders that path for real.
+  const markup = app;
+  assert.doesNotMatch(read('public/analysis.js'), /<[a-z/]|innerHTML/i, 'analysis.js builds no markup');
+  for (const shown of [/esc\(a\.summary\)/, /esc\(a\.outlook\.off\)/, /esc\(a\.outlook\.def\)/, /esc\(x\.text\)/]) assert.match(app, shown, 'analysis text is escaped where shown');
   assert.match(app, /\$\{esc\(LU\.formError\)\}/, 'lineup form errors are escaped where shown');
   for (const m of markup.matchAll(/\$\{([^}]*\.(full|name|nick|detail))\}/g)) {
     if (m[1].startsWith('esc(')) continue;                     // e.g. ${esc(plain(`${p.name} ...`))}

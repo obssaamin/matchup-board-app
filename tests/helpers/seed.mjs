@@ -48,6 +48,9 @@ const NAMED = {
   'NE-QB': ['Drake Maye', 'Maye', null], 'NE-WR1': [XSS_NAME, 'Evil', null], 'MIA-QB': ['Tua Tagovailoa', 'Tagovailoa', null],
   'MIA-WR1': ['Tyreek Hill', 'Hill', null],
 };
+// Jersey numbers. Anyone not listed wears 50; CHI's tight end has none on file.
+export const JERSEYS = { 'BUF-QB': 17, 'BUF-RB': 4, 'BUF-WR1': 10, 'CHI-QB': 18, 'CHI-WR1': 2, 'CHI-RB': 4, 'CHI-TE': null,
+  'CHI-LT': 72, 'CHI-RT': 58, 'NE-QB': 10 };
 const pid = (team, abb, slot) => {
   const k = abb === 'WR' ? `${team}-WR${{ 1: 1, 2: 2, 8: 3 }[slot]}` : `${team}-${abb}`;
   return k;
@@ -98,7 +101,7 @@ export async function resetAndSeed(url = testUrl()) {
     }
     for (const t of ['BUF', 'CHI', 'NE', 'MIA']) addPlayer(`${t}-K`, t, 'K');
     for (const [id, full, last, pos, team, espn] of players.values()) {
-      await q('insert into players (player_id, full_name, last_name, position, team, jersey_number, espn_id) values ($1, $2, $3, $4, $5, 1, $6)', [id, full, last, pos, team, espn]);
+      await q('insert into players (player_id, full_name, last_name, position, team, jersey_number, espn_id) values ($1, $2, $3, $4, $5, $6, $7)', [id, full, last, pos, team, id in JERSEYS ? JERSEYS[id] : 50, espn]);
     }
 
     // projections: fantasy positions for every game, plus K and D/ST
