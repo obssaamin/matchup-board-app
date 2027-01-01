@@ -527,3 +527,5 @@ details.lu-opp summary{display:flex;justify-content:space-between;align-items:ce
 details.lu-opp summary::-webkit-details-marker{display:none}
 details.lu-opp[open] summary .chev svg{transform:rotate(90deg)}
 .lu-row.warnrow .lu-pts b{color:var(--muted);text-decoration:line-through}   /* Out or bye: counts zero in the total */
+
+.lu-err-actions{text-align:center;margin-top:10px}

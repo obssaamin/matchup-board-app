@@ -130,3 +130,47 @@ test('the lineup refreshes by itself while a game is on', async ({ page }) => {
   await page.clock.runFor(61_000);
   await expect.poll(() => hits).toBeGreaterThanOrEqual(1);
 });
+
+test('the error screen offers a way to change league', async ({ page }) => {
+  await connect(page);
+  await page.route('**/api/lineup?league=*', (route) => route.fulfill({ status: 503, json: { error: "Sleeper player data isn't loaded yet. It arrives with the next data sync." } }));
+  await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('mb:v1:')).forEach((k) => localStorage.removeItem(k)));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Could not load your lineup' })).toBeVisible();
+  await expect(page.getByText("Sleeper player data isn't loaded yet.")).toBeVisible();
+  await page.getByRole('button', { name: 'Change league' }).click();
+  await expect(page.getByRole('textbox', { name: 'Sleeper username' })).toHaveValue('testcoach');
+});
+
+test.describe('settings: fantasy league', () => {
+  const card = (page) => page.locator('.card', { has: page.getByRole('heading', { name: 'Fantasy league' }) });
+
+  test('not connected: says so and links to the Lineup tab', async ({ page }) => {
+    await page.goto('/#prefs');
+    await expect(card(page)).toContainText('Not connected');
+    await card(page).getByRole('link', { name: 'Connect on the Lineup tab' }).click();
+    await expect(page.getByRole('textbox', { name: 'Sleeper username' })).toBeVisible();
+  });
+
+  test('connected: shows the league and team, and can be disconnected', async ({ page }) => {
+    await connect(page);
+    await page.getByRole('link', { name: 'Settings' }).click();
+    await expect(card(page)).toContainText('Test League');
+    await expect(card(page)).toContainText("Coach's Corner");
+    await expect(card(page)).toContainText('testcoach');
+    await card(page).getByRole('button', { name: 'Disconnect league' }).click();
+    await expect(card(page)).toContainText('Not connected');
+    await page.getByRole('link', { name: 'Lineup', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'Sleeper username' })).toHaveValue('testcoach');
+    await page.reload();
+    await expect(page.getByRole('textbox', { name: 'Sleeper username' })).toBeVisible();   // stays disconnected
+  });
+
+  test('disconnecting also forgets the saved lineup', async ({ page }) => {
+    await connect(page);
+    await page.goto('/#prefs');
+    await card(page).getByRole('button', { name: 'Disconnect league' }).click();
+    const saved = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('mb:v1:/api/lineup')));
+    expect(saved).toEqual([]);
+  });
+});

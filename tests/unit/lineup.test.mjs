@@ -131,3 +131,34 @@ test('lineup: an unknown league is a 404; Sleeper being down is a 502', async ()
   assert.match(r.json.error, /Sleeper/);
   assert.equal(r.headers['cache-control'], 'no-store');
 });
+
+// ---- handler: Sleeper player data not loaded yet (the sync has not run since the table was added) ---------------
+const SLEEPER_OK = (url) => (url.endsWith('/league/9001') ? { league_id: '9001', name: 'L', roster_positions: ['QB', 'BN'], scoring_settings: {} }
+  : url.endsWith('/rosters') ? [{ roster_id: 1, owner_id: '1', starters: ['10'], players: ['10', '11'], settings: {} }]
+    : url.endsWith('/users') ? [] : url.includes('/matchups/') ? [] : 404);
+const WEEKS15 = [/group by week/, [{ week: 15, done: false }]];
+
+test('lineup: a missing sleeper_players table is a 503 that says what to do', async () => {
+  const missing = Object.assign(new Error('relation "sleeper_players" does not exist'), { code: '42P01' });
+  fakeDb([SEASON, WEEKS15, [/from sleeper_players/, missing]]);
+  fakeFetch(SLEEPER_OK);
+  const r = await call(lineup, '/api/lineup?league=9001&roster=1');
+  assert.equal(r.status, 503);
+  assert.match(r.json.error, /^Sleeper player data isn't loaded yet\./);
+  assert.doesNotMatch(r.json.error, /relation|sleeper_players/, 'no database details');
+  assert.equal(r.headers['cache-control'], 'no-store');
+});
+
+test('lineup: an empty sleeper_players table gives the same message', async () => {
+  fakeDb([SEASON, WEEKS15, [/select exists/, [{ any: false }]], [/from sleeper_players/, []]]);
+  fakeFetch(SLEEPER_OK);
+  const r = await call(lineup, '/api/lineup?league=9001&roster=1');
+  assert.equal(r.status, 503);
+  assert.match(r.json.error, /^Sleeper player data isn't loaded yet\./);
+});
+
+test('lineup: picking a team still works without the table (it needs no player data)', async () => {
+  fakeDb([SEASON, WEEKS15]);
+  fakeFetch(SLEEPER_OK);
+  assert.equal((await call(lineup, '/api/lineup?league=9001')).status, 200);
+});
